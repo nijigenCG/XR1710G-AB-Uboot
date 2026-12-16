@@ -35,6 +35,17 @@ static void reset(char stable)
 	writes=fault=0;
 }
 
+int media_running(char slot,const char *ticket)
+{
+	(void)slot; (void)ticket;
+	return fault==7;
+}
+int media_authorize(const struct permit *permit,const struct image *img,
+		    const unsigned char *src,size_t length)
+{
+	(void)permit; (void)img; (void)src; (void)length;
+	return fault==8;
+}
 int media_lock(void) { assert(!held); held=1; return 0; }
 void media_unlock(void) { assert(held); held=0; }
 int media_read(enum volume id, void *buf, size_t n)
@@ -141,7 +152,7 @@ static void exercise(char stable, const char *file)
 	struct image img={.slot=slot,.bytes=capacity,
 		.ticket="abcdef0123456789abcdef0123456789"};
 	assert(EVP_Digest(src,capacity,img.sha,NULL,EVP_sha256(),NULL)==1);
-	struct session s={{stable,stable,stable,true},src,capacity,authorize,overlay_ok};
+	struct session s={{stable,stable,stable,true},src,capacity,authorize,overlay_ok,&(struct permit){{0}}};
 	struct record pair[2];
 	reset(stable);
 	assert(ab_stage(&img));
@@ -158,14 +169,14 @@ static void exercise(char stable, const char *file)
 	assert(ab_stage(&img) && !writes);
 	img.sha[2]^=1;
 	ab_end();
-	for (int i=1;i<=6;++i) {
+	for (int i=1;i<=8;++i) {
 		reset(stable);
 		fault=i;
 		assert(!ab_begin(&s));
 		assert(ab_stage(&img));
 		fault=0;
 		assert(ab_stage(&img));
-		assert(writes==((i==1 || i==6)?0:(i==5?2:1)));
+		assert(writes==((i==1 || i>=6)?0:(i==5?2:1)));
 		ab_end();
 	}
 	reset(stable);

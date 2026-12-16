@@ -10,6 +10,7 @@ static struct raw_env cache[2];
 static int selected=-1;
 static bool locked, armed, finished;
 static struct image approved;
+static const char *boot_ticket;
 
 static int read_raw(struct raw_env raw[2])
 {
@@ -30,7 +31,8 @@ static int commit(const struct record *next)
 	struct raw_env snapshot[2], out, check;
 	int src=selected;
 	selected=-1;
-	if (!locked || src<0 || read_raw(snapshot) || memcmp(snapshot,cache,sizeof(cache)) ||
+	if (!locked || src<0 || media_running(active.mounts.running,boot_ticket) ||
+	    read_raw(snapshot) || memcmp(snapshot,cache,sizeof(cache)) ||
 	    env_next(cache+src,next,&out)) return -1;
 	enum volume dest=src ? PRIMARY:SECONDARY;
 	return media_write(dest,&out,sizeof(out)) ||
@@ -51,7 +53,8 @@ static int preflight(const struct image *img)
 	if (!locked || !active.source || active.length!=img->bytes ||
 	    img->bytes<4096 || img->bytes>64u*1024*1024 ||
 	    img->slot!=(active.mounts.running=='a'?'b':'a') ||
-	    active.authorize(img) || !matches(active.source,img)) return -1;
+	    !active.permit || active.authorize(img) ||
+	    media_authorize(active.permit,img,active.source,active.length)) return -1;
 	approved=*img;
 	armed=true;
 	return 0;
@@ -67,7 +70,7 @@ static int install(const struct image *img)
 	if (!armed) return -1;
 	armed=false;
 	struct raw_env snapshot[2];
-	if (!locked || selected<0 || img->slot!=approved.slot ||
+	if (!locked || media_running(active.mounts.running,NULL) || selected<0 || img->slot!=approved.slot ||
 	    img->bytes!=approved.bytes || memcmp(img->sha,approved.sha,32) ||
 	    memcmp(img->ticket,approved.ticket,33) || read_raw(snapshot) ||
 	    memcmp(snapshot,cache,sizeof(cache)) || !matches(active.source,img))
@@ -104,6 +107,7 @@ int ab_stage(const struct image *img)
 {
 	if (!locked || finished || !img) return -1;
 	finished=true;
+	if (media_running(active.mounts.running,NULL)) return -1;
 	return stage(&io,active.mounts,img);
 }
 
@@ -111,6 +115,7 @@ int ab_clear(void)
 {
 	if (!locked || finished) return -1;
 	finished=true;
+	if (media_running(active.mounts.running,NULL)) return -1;
 	return clear_failed(&io,active.mounts);
 }
 
@@ -118,7 +123,13 @@ enum result ab_observe(struct trial *trial, const char *ticket, uint32_t now,
 		       unsigned health)
 {
 	if (!locked || finished || !trial) return UNCERTAIN;
+	if (!ticket || media_running(active.mounts.running,ticket)) {
+		finished=true;
+		return ROLLBACK;
+	}
+	boot_ticket=ticket;
 	enum result rc=observe(&io,trial,active.mounts,ticket,now,health);
+	boot_ticket=NULL;
 	if (rc!=WAIT) finished=true;
 	return rc;
 }

@@ -144,3 +144,22 @@ int media_write(enum volume id, const void *buf, size_t bytes)
 	}
 	return close(fd);
 }
+
+int media_running(char slot,const char *ticket)
+{
+	return ab_live(slot,ticket);
+}
+
+int media_authorize(const struct permit *permit,const struct image *img,
+		    const unsigned char *src,size_t length)
+{
+	/* Never import a trust anchor supplied alongside an upgrade. */
+	unsigned char key[33];
+	int fd=open("/rom/etc/xr-ab.pub",O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+	if (fd<0) return -1;
+	struct stat st;
+	bool ok=!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size==32 &&
+		read(fd,key,sizeof(key))==32;
+	close(fd);
+	return ok ? ab_admit(key,permit,img,src,length) : -1;
+}

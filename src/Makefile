@@ -151,9 +151,43 @@ store-test: transaction-test
 
 # Native ARM64 lab host with the OpenWrt musl toolchain and target staging.
 .PHONY: ubi-test
-ubi-test: store-test
+ubi-test: store-test admit-test
 	test -f "$(TARGET)/usr/lib/libubi-utils.a"
-	$(TARGET_CC) -static -std=c11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_ubi.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o ab-test/check-ubi
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_live.c test_ubi.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o ab-test/check-ubi
 	./ab-test/check-ubi
-	$(TARGET_CC) -static -std=c11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_store.c) -L"$(TARGET)/usr/lib" -lcrypto -lz -pthread -o ab-test/check-musl
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) "$(SRC)test_admit.c" -L"$(TARGET)/usr/lib" -lcrypto -pthread -o ab-test/check-admit-musl
+	cd ab-test && ./check-admit-musl
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_store.c) -L"$(TARGET)/usr/lib" -lcrypto -lz -pthread -o ab-test/check-musl
 	cd ab-test && ./check-musl
+
+# Use the staging tree's upstream dtc sources, never host .o files.
+DTC_LIB ?= $(STAGING_DIR)/../build_dir/host/u-boot-v2026.10/scripts/dtc/libfdt
+ADMIT = $(addprefix $(SRC),ab_admit.c ab_config.c) $(addprefix $(DTC_LIB)/,fdt.c fdt_ro.c fdt_check.c)
+.PHONY: admit-test
+admit-test: transaction-test
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(CFLAGS) -I"$(DTC_LIB)" $(ADMIT) "$(SRC)test_admit.c" -lcrypto -o ab-test/check-admit
+	cd ab-test && ./check-admit
+
+# Requires a private source fixture and a fresh scratch directory.
+.PHONY: config-test
+config-test:
+	test -d fixture/etc && test ! -e upper
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(CFLAGS) -DXR_CONFIG_TEST "$(SRC)ab_config.c" "$(SRC)test_config.c" -o check-config
+	./check-config
+
+# Lab-only paired bundle. Use a disposable Ed25519 test key, never a device key.
+OPENSSL ?= /usr/bin/openssl
+.PHONY: pair-lab
+pair-lab: admit-test
+	test -f "$(LAB_KEY)" && test ! -e lab-pair
+	mkdir lab-pair
+	$(OPENSSL) pkey -in "$(LAB_KEY)" -pubout -out lab-pair/test.pem
+	for slot in a b; do \
+	  file="ab-test/$$(echo $$slot | tr ab AB).fit.lab"; \
+	  cp "$$file" "lab-pair/fit_$$slot"; \
+	  { printf 'gemtek,xr1710g\nab1\nxr-ab-t1\nconfig-v1\n%s\n%s\n' "$$slot" "$$(stat -c %s "$$file")"; $(OPENSSL) dgst -sha256 -binary "$$file"; } > "manifest-$$slot"; \
+	  $(OPENSSL) pkeyutl -sign -rawin -inkey "$(LAB_KEY)" -in "manifest-$$slot" -out "lab-pair/fit_$$slot.sig"; \
+	  $(OPENSSL) pkeyutl -verify -rawin -pubin -inkey lab-pair/test.pem -in "manifest-$$slot" -sigfile "lab-pair/fit_$$slot.sig"; \
+	done
+	cd lab-pair && ../ab-test/check-admit test.pem
+	tar --sort=name --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 -cf ab-t3.tar.lab -C lab-pair fit_a fit_a.sig fit_b fit_b.sig
