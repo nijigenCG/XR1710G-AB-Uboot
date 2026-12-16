@@ -72,10 +72,11 @@ boot-test:
 serial-test:
 	python3 -B "$(SRC)test_serial.py"
 
-transfer.img.lab: $(SRC)transfer-lab.patch
-qdma.img.lab transfer.img.lab: $(SRC)qdma-lab.patch
-wan.img.lab qdma.img.lab transfer.img.lab: $(SRC)wan-lab.patch
-u-boot.img.lab wan.img.lab qdma.img.lab transfer.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
+http.img.lab: $(SRC)http-last-header.patch $(SRC)http-lab.patch
+transfer.img.lab http.img.lab: $(SRC)transfer-lab.patch
+qdma.img.lab transfer.img.lab http.img.lab: $(SRC)qdma-lab.patch
+wan.img.lab qdma.img.lab transfer.img.lab http.img.lab: $(SRC)wan-lab.patch
+u-boot.img.lab wan.img.lab qdma.img.lab transfer.img.lab http.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
 	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
 	mkdir upstream
 	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
@@ -83,14 +84,15 @@ u-boot.img.lab wan.img.lab qdma.img.lab transfer.img.lab: $(SRC)xrboot.c $(SRC)l
 	patch -d upstream -p1 < "$(SRC)lab-factory.patch"
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)10g.patch"
 	@if test "$@" != u-boot.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)wan-lab.patch"; else echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile; fi
-	@if test -n "$(filter qdma.img.lab transfer.img.lab,$@)"; then patch -d upstream -p1 --fuzz=0 < "$(SRC)qdma-lab.patch"; fi
-	@if test "$@" = transfer.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)transfer-lab.patch"; fi
+	@if test -n "$(filter qdma.img.lab transfer.img.lab http.img.lab,$@)"; then patch -d upstream -p1 --fuzz=0 < "$(SRC)qdma-lab.patch"; fi
+	@if test -n "$(filter transfer.img.lab http.img.lab,$@)"; then patch -d upstream -p1 --fuzz=0 < "$(SRC)transfer-lab.patch"; fi
+	if test "$@" = http.img.lab; then for p in http-last-header http-lab; do patch -d upstream -p1 --fuzz=0 < "$(SRC)$$p.patch"; done; fi
 	$(MAKE) -C upstream xr1710g_defconfig
 	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
 	grep -qx CONFIG_ENV_IS_IN_UBI=y upstream/.config
 	grep -qx '# CONFIG_ENV_UBI_VOLUME_CREATE is not set' upstream/.config
 	$(MAKE) -C upstream -j5
-	grep -w $(if $(filter wan.img.lab qdma.img.lab transfer.img.lab,$@),xr_net_snapshot,do_xrboot) upstream/u-boot.sym
+	grep -w $(if $(filter wan.img.lab qdma.img.lab transfer.img.lab http.img.lab,$@),xr_net_snapshot,do_xrboot) upstream/u-boot.sym
 	test "$$(stat -c %s upstream/u-boot.img)" -le 1048576
 	cp upstream/u-boot.img $@
 
@@ -99,7 +101,8 @@ xr10g-ram.fit.lab: u-boot.img.lab
 xrwan-ram.fit.lab: wan.img.lab
 xrqdma-ram.fit.lab: qdma.img.lab
 xrtransfer-ram.fit.lab: transfer.img.lab
-xr10g-ram.fit.lab xrwan-ram.fit.lab xrqdma-ram.fit.lab xrtransfer-ram.fit.lab:
+xrhttp-ram.fit.lab: http.img.lab
+xr10g-ram.fit.lab xrwan-ram.fit.lab xrqdma-ram.fit.lab xrtransfer-ram.fit.lab xrhttp-ram.fit.lab:
 	echo "44e8911c55d3e8f2a8be1befb8a8d892047780ab46850057949a661ec2e45953  $(SLOT)" | sha256sum -c -
 	tail -c +8449 "$(SLOT)" > original.fit
 	dumpimage -T flat_dt -p 0 -o control.dtb original.fit
@@ -123,8 +126,22 @@ test-qdma: qdma.img.lab
 	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_qdma.c" -o test-qdma.bin
 	./test-qdma.bin
 
-.PHONY: test-transfer
+.PHONY: test-transfer test-http
 test-transfer: transfer.img.lab
+test-http: http.img.lab
+test-transfer test-http:
 	awk '/^#define XR_BYTES /,/^static bool xr_bad/ {print} /^(err_t|void) httpd_post_(begin|receive_data|finished)\(/ {fn=1} fn {print; if (/^(    |\t)}$$/) {print "}"; fn=0}}' upstream/net/lwip/httpd_recovery.c > xr3_callbacks.h
 	$(CC) -I. -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -O2 "$(SRC)test_transfer.c" -lz -o test-transfer.bin
 	./test-transfer.bin
+	@if test "$@" = test-http; then $(MAKE) -f "$(SRC)Makefile" parser-test; fi
+
+.PHONY: parser-test
+parser-test:
+	for variant in baseline fixed; do \
+	  cp upstream/lib/lwip/lwip/src/apps/http/httpd.c httpd-test.c; \
+	  flags=""; if test "$$variant" = baseline; then patch -R --fuzz=0 httpd-test.c < "$(SRC)http-last-header.patch"; flags=-DBASELINE; fi; \
+	  awk '/^lwip_strni*str\(/ {print "static char *"; fn=1} fn {print} /^}/ {fn=0}' upstream/lib/lwip/lwip/src/core/def.c > http_parser.h; \
+	  echo 'static err_t' >> http_parser.h; sed -n '/^http_post_request(/,/^}/p' httpd-test.c >> http_parser.h; \
+	  $(CC) -I. -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-variable $$flags "$(SRC)test_http.c" -o parser-test.bin; \
+	  ./parser-test.bin; \
+	done

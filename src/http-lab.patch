@@ -1,0 +1,5 @@
+--- a/net/lwip/httpd_recovery.c
++++ b/net/lwip/httpd_recovery.c
+@@ -2621 +2621 @@
+-        static const char msg[] = "XR1710G TRANSFER LAB 3\n";
++        static const char msg[] = "XR1710G HTTP LAB 4\n";

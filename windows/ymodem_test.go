@@ -108,7 +108,7 @@ func testTransfer(t *testing.T, b []byte, lab bool) {
 
 func TestNetLab(t *testing.T) {
 	s := session{}
-	if s.netLab(make([]byte, 889794)) == nil {
+	if s.netLab(make([]byte, 889778)) == nil {
 		t.Fatal("accepted unknown FIT")
 	}
 	path := os.Getenv("XR_NETLAB_TEST")
