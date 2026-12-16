@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -77,14 +76,14 @@ func inspect(b []byte) error {
 	return nil
 }
 func check() ([]byte, error) {
-	f, e := os.ReadFile(firmware)
+	f, e := readAsset(firmware)
 	if e != nil {
 		return nil, e
 	}
 	if len(f) != imageSize || sum(f) != imageHash {
 		return nil, fmt.Errorf("固件摘要不匹配")
 	}
-	b, e := os.ReadFile(settings)
+	b, e := readAsset(settings)
 	if e != nil {
 		return nil, e
 	}
@@ -97,7 +96,8 @@ type link interface {
 }
 type session struct {
 	link
-	buf string
+	buf      string
+	layoutOK bool
 }
 
 func (s *session) wait(pattern string, d time.Duration) error {
@@ -105,6 +105,9 @@ func (s *session) wait(pattern string, d time.Duration) error {
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		if loc := re.FindStringIndex(s.buf); loc != nil {
+			if strings.Contains(s.buf[:loc[1]], "XR1710G: detected UBI 2.0 on 'ubi'") {
+				s.layoutOK = true
+			}
 			s.buf = s.buf[loc[1]:]
 			return nil
 		}
@@ -132,8 +135,10 @@ const prompt = "(?m)^U-Boot> *$"
 const rootPrompt = "(?m)^root@[A-Za-z0-9_.-]+:[^\\r\\n]{0,128}# *$"
 const short = 8 * time.Second
 
-func (s *session) hold() error {
-	if e := s.wait(banner, 120*time.Second); e != nil {
+func (s *session) hold() error { return s.holdFor(120 * time.Second) }
+func (s *session) holdFor(limit time.Duration) error {
+	s.layoutOK = false
+	if e := s.wait(banner, limit); e != nil {
 		return e
 	}
 	if e := s.wait("Hit any key to stop autoboot:", 30*time.Second); e != nil {

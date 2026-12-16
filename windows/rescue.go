@@ -20,7 +20,7 @@ const hostIP = "192.168.1.10"
 const boardIP = "192.168.1.1"
 
 func slotImage() ([]byte, error) {
-	b, e := os.ReadFile(slotFile)
+	b, e := readAsset(slotFile)
 	if e != nil {
 		return nil, e
 	}
