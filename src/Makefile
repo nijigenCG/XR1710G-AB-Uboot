@@ -143,3 +143,17 @@ env-test: u-boot.img.lab
 	sed -n '/^#define ENV_SINGLE_HEADER_SIZE/,/^int env_import_redund(/{ /^int env_import_redund(/!p; }' upstream/env/common.c > selector.h
 	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_env.c" -lz -o env-test.bin
 	./env-test.bin
+
+.PHONY: store-test
+store-test: transaction-test
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror $(CFLAGS) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_store.c) -lcrypto -lz -o ab-test/check-store
+	cd ab-test && ./check-store
+
+# Native ARM64 lab host with the OpenWrt musl toolchain and target staging.
+.PHONY: ubi-test
+ubi-test: store-test
+	test -f "$(TARGET)/usr/lib/libubi-utils.a"
+	$(TARGET_CC) -static -std=c11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_ubi.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o ab-test/check-ubi
+	./ab-test/check-ubi
+	$(TARGET_CC) -static -std=c11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_store.c) -L"$(TARGET)/usr/lib" -lcrypto -lz -pthread -o ab-test/check-musl
+	cd ab-test && ./check-musl

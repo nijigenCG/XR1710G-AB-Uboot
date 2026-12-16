@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* Linux transport only. No partition creation, resize, erase or raw MTD path. */
+#define _GNU_SOURCE
+#include "ab_store.h"
+#include "ab_env.h"
+#include <stdio.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <libubi.h>
+
+static libubi_t ubi;
+static int lockfd=-1;
+
+static bool attribute(const char *format, int id, const char *want)
+{
+	char path[128], value[64];
+	int n=snprintf(path,sizeof(path),format,id);
+	if (n<0 || (size_t)n>=sizeof(path)) return false;
+	int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+	if (fd<0) return false;
+	ssize_t got=read(fd,value,sizeof(value));
+	close(fd);
+	return got==(ssize_t)strlen(want) && !memcmp(value,want,got);
+}
+
+static bool board(void)
+{
+	struct ubi_dev_info d;
+	return attribute("/tmp/sysinfo/board_name",0,"gemtek,xr1710g\n") &&
+	       !ubi_get_dev_info1(ubi,0,&d) && d.dev_num==0 && d.mtd_num>=0 &&
+	       d.leb_size==126976 && d.min_io_size==2048 &&
+	       attribute("/sys/class/mtd/mtd%d/name",d.mtd_num,"ubi\n") &&
+	       attribute("/sys/class/mtd/mtd%d/offset",d.mtd_num,"7340032\n") &&
+	       attribute("/sys/class/mtd/mtd%d/size",d.mtd_num,"460324864\n");
+}
+
+void media_unlock(void)
+{
+	if (ubi) libubi_close(ubi);
+	if (lockfd>=0) close(lockfd);
+	lockfd=-1;
+	ubi=NULL;
+}
+
+int media_lock(void)
+{
+	if (lockfd>=0) return -1;
+	lockfd=open("/var/lock/xr-ab.lock",O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
+	if (lockfd<0 || flock(lockfd,LOCK_EX|LOCK_NB) || !(ubi=libubi_open()) ||
+	    !board()) {
+		media_unlock();
+		return -1;
+	}
+	return 0;
+}
+
+static bool geometry(enum volume id, const struct ubi_vol_info *v,
+		     size_t bytes, bool writing)
+{
+	if (v->dev_num || v->vol_id<0 || v->corrupted || v->alignment!=1 ||
+	    v->leb_size!=126976 || v->rsvd_bytes<(long long)bytes) return false;
+	if (id==PRIMARY || id==SECONDARY)
+		return bytes==ENV_BYTES && v->type==UBI_DYNAMIC_VOLUME &&
+		       v->rsvd_lebs==1 && v->data_bytes==v->rsvd_bytes;
+	return (id==FIT_A || id==FIT_B) && bytes>=4096 && bytes<=64u*1024*1024 &&
+	       v->type==UBI_STATIC_VOLUME && v->rsvd_lebs==529 &&
+	       (writing || v->data_bytes==(long long)bytes);
+}
+
+static int volume_fd(enum volume id, size_t bytes, bool writing)
+{
+	static const char *const names[]={"ubootenv","ubootenv2","fit_a","fit_b"};
+	struct ubi_vol_info v, again;
+	struct stat st;
+	char path[64];
+	if (!ubi || (unsigned)id>=4 || !board() ||
+	    ubi_get_vol_info1_nm(ubi,0,names[id],&v) || !geometry(id,&v,bytes,writing))
+		return -1;
+	snprintf(path,sizeof(path),"/dev/ubi0_%d",v.vol_id);
+	int fd=open(path,(writing?O_RDWR:O_RDONLY)|O_NOFOLLOW|O_CLOEXEC);
+	if (fd<0) return -1;
+	if (fstat(fd,&st) || !S_ISCHR(st.st_mode) ||
+	    st.st_rdev!=makedev(v.major,v.minor) ||
+	    ubi_get_vol_info1(ubi,0,v.vol_id,&again) ||
+	    again.vol_id!=v.vol_id || again.major!=v.major || again.minor!=v.minor ||
+	    strcmp(again.name,names[id]) || !geometry(id,&again,bytes,writing) ||
+	    !attribute("/sys/class/ubi/ubi0_%d/upd_marker",v.vol_id,"0\n")) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+int media_read(enum volume id, void *buf, size_t bytes)
+{
+	int fd=volume_fd(id,bytes,false);
+	if (fd<0) return -1;
+	while (bytes) {
+		ssize_t n=read(fd,buf,bytes);
+		if (n<0 && errno==EINTR) continue;
+		if (n<=0) { close(fd); return -1; }
+		buf=(unsigned char *)buf+n;
+		bytes-=n;
+	}
+	return close(fd);
+}
+
+int media_write(enum volume id, const void *buf, size_t bytes)
+{
+	int fd=volume_fd(id,bytes,true);
+	if (fd<0) return -1;
+	/* UBI_IOCVOLUP requires exclusive access. Never fall back to raw writes. */
+	if (ubi_update_start(ubi,fd,bytes)) { close(fd); return -1; }
+	while (bytes) {
+		ssize_t n=write(fd,buf,bytes);
+		if (n<0 && errno==EINTR) continue;
+		if (n<=0) { close(fd); return -1; }
+		buf=(const unsigned char *)buf+n;
+		bytes-=n;
+	}
+	return close(fd);
+}

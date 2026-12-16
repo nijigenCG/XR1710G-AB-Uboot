@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* Link the real OpenWrt transport. Deliberately never call media_lock. */
+#include "ab_ubi.c"
+#include <assert.h>
+
+int main(void)
+{
+	struct ubi_vol_info v={
+		.dev_num=0, .vol_id=3, .type=UBI_STATIC_VOLUME,
+		.alignment=1, .leb_size=126976, .rsvd_lebs=529,
+		.rsvd_bytes=529LL*126976, .data_bytes=21639168
+	};
+	assert(geometry(FIT_A,&v,21639168,false));
+	assert(geometry(FIT_B,&v,67108864,true));
+	assert(!geometry(FIT_A,&v,21639167,false));
+	assert(!geometry(FIT_B,&v,67108865,true));
+	assert(!geometry(PRIMARY,&v,ENV_BYTES,true));
+	assert(!geometry(FIT_A,&v,4095,true));
+	assert(!geometry((enum volume)4,&v,21639168,true));
+	v.corrupted=1;
+	assert(!geometry(FIT_B,&v,21639168,true));
+	v.corrupted=0;
+	v.dev_num=1;
+	assert(!geometry(FIT_A,&v,21639168,true));
+	v.dev_num=0;
+	v.rsvd_lebs=528;
+	assert(!geometry(FIT_B,&v,21639168,true));
+	v.rsvd_lebs=529;
+	v.rsvd_bytes=4096;
+	assert(!geometry(FIT_B,&v,21639168,true));
+	v.type=UBI_DYNAMIC_VOLUME;
+	v.rsvd_lebs=1;
+	v.rsvd_bytes=v.data_bytes=126976;
+	assert(geometry(PRIMARY,&v,ENV_BYTES,false));
+	assert(geometry(SECONDARY,&v,ENV_BYTES,true));
+	assert(!geometry(PRIMARY,&v,ENV_BYTES-1,true));
+	assert(!geometry(FIT_A,&v,ENV_BYTES,true));
+	v.leb_size=131072;
+	assert(!geometry(SECONDARY,&v,ENV_BYTES,true));
+	assert(media_write(FIT_A,NULL,0)<0 && media_read(PRIMARY,NULL,0)<0);
+	puts("PASS UBI geometry, type, capacity, length, corruption and closed transport");
+}
