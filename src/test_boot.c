@@ -7,6 +7,7 @@
 #include <setjmp.h>
 enum { ENV_INVALID, ENV_VALID, ENV_REDUND };
 static struct globals { int env_valid; } g, *gd = &g;
+static const char *sha;
 static const char *stable, *pending, *tries, *token, *layout;
 static int saves, fail, copies[3], success, count, cases, starting;
 static char path[8], args[256], loaded;
@@ -14,6 +15,7 @@ static jmp_buf reset;
 
 static const char *env_get(const char *key)
 {
+	if (!strcmp(key,"xr_sha256")) return sha;
 	if (!strcmp(key,"xr_layout")) return layout;
 	if (!strcmp(key,"xr_confirmed")) return stable;
 	if (!strcmp(key,"xr_pending")) return pending;
@@ -43,6 +45,7 @@ static int env_save(void)
 }
 static int env_reload(void)
 {
+	if (fail==14) sha=NULL;
 	if (fail==saves+3) return 1;
 	if (fail==saves+5) g.env_valid=3-g.env_valid;
 	if (fail==saves+7) token="cccccccccccccccccccccccccccccccc";
@@ -73,15 +76,17 @@ static int run_command(const char *cmd, int flags)
 	} else assert(!strstr(args,"xr_trial="));
 	return fail==13 && count==1;
 }
-static int read_fit(const char *name)
+static int read_fit(const char *name, const char *expected)
 {
 	char line[64];
+	assert(!!expected == !!strstr(args,"xr_trial="));
 	snprintf(line,sizeof(line),"ubi read 0x81800000 %s",name);
 	return run_command(line,0);
 }
 #include "xrboot.c"
 static void init(int b, int fault)
 {
+	sha="abababababababababababababababababababababababababababababababab";
 	g.env_valid=starting;
 	stable=b?"b":"a"; pending=b?"a":"b";
 	layout="ab1"; tries="1"; token="0123456789abcdef0123456789abcdef";
@@ -102,6 +107,9 @@ int main(void)
 		for (int f=1;f<=11;f++) {
 			init(b,f); check(normal,f==1?0:(f%2?2:1));
 		}
+		init(b,14); check(normal,1);
+		init(b,0); sha=NULL; check(normal,0);
+		init(b,0); sha="bad"; check(normal,0);
 		init(b,12); check("",0);
 		init(b,13); check(trial,2);
 		init(b,0); check(trial,2);
@@ -119,6 +127,11 @@ int main(void)
 		init(b,0); stable="?"; check("r",0);
 		init(b,0); g.env_valid=ENV_INVALID; check("r",0);
 	}
+	unsigned char digest[32];
+	memset(digest,0xab,sizeof(digest));
+	assert(digest_matches(digest,sha));
+	digest[31]^=1;
+	assert(!digest_matches(digest,sha));
 	assert(!volume_ok(0,0,"fit_a"));
 	assert(!volume_ok(4096,1,"fit_b"));
 	assert(!volume_ok(67108865,0,"fit_a"));

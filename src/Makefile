@@ -126,3 +126,20 @@ parser-test: u-boot.img.lab
 	  $(CC) -I. -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-variable $$flags "$(SRC)test_http.c" -o parser-test.bin; \
 	  ./parser-test.bin; \
 	done
+
+# Run in a new, empty build directory. Only pinned lab images are accepted.
+.PHONY: transaction-test
+transaction-test:
+	test ! -e ab-test
+	mkdir ab-test
+	cd ab-test && cp "$(LAB)/A.fit.lab" "$(LAB)/B.fit.lab" . && grep -E '  [AB]\.fit\.lab$$' "$(SRC)../checks/SHA256SUMS" | sha256sum -c -
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror $(CFLAGS) "$(SRC)transaction.c" "$(SRC)test_transaction.c" -lcrypto -o ab-test/check
+	cd ab-test && ./check
+
+.PHONY: env-test
+env-test: u-boot.img.lab
+	grep -qx CONFIG_ENV_SIZE=0x4000 upstream/.config
+	grep -qx '# CONFIG_ENV_REDUNDANT_UPGRADE is not set' upstream/.config
+	sed -n '/^#define ENV_SINGLE_HEADER_SIZE/,/^int env_import_redund(/{ /^int env_import_redund(/!p; }' upstream/env/common.c > selector.h
+	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_env.c" -lz -o env-test.bin
+	./env-test.bin
