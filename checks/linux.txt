@@ -1,0 +1,19 @@
+PASS 8 volume and label checks
+PASS 96 boot scenarios (mock storage and reset)
+rescue.fit.lab config, payload, CRC32 and SHA256 OK
+A.fit.lab config, payload, CRC32 and SHA256 OK
+B.fit.lab config, payload, CRC32 and SHA256 OK
+1809 paths checked, only six legacy entry points replaced
+XR-IP-OK
+XR-RAM-PID1-READY
+Ran 4 tests in 0.202s
+OK
+Negative check: A FIT kernel byte flipped at 5088, rejected by host verifier.
+drivers/net/airoha_eth.c:3421:12: warning: ‘airoha_rtl8261_phy_reset’ defined but not used [-Wunused-function]
+drivers/net/airoha_eth.c:3336:12: warning: ‘airoha_rtl8261_macsec_init’ defined but not used [-Wunused-function]
+drivers/net/airoha_eth.c:3293:12: warning: ‘airoha_rtl8261_intr_init’ defined but not used [-Wunused-function]
+drivers/net/airoha_eth.c:2897:12: warning: ‘airoha_rtl8261_serdes_mode_sgmii_set’ defined but not used [-Wunused-function]
+drivers/net/airoha_eth.c:2870:12: warning: ‘airoha_rtl8261_serdes_mode_2p5gx_set’ defined but not used [-Wunused-function]
+drivers/net/airoha_eth.c:2843:12: warning: ‘airoha_rtl8261_serdes_mode_5gr_set’ defined but not used [-Wunused-function]
+drivers/net/airoha_eth.c:2821:12: warning: ‘airoha_rtl8261_serdes_mode_10gr_set’ defined but not used [-Wunused-function]
+drivers/net/airoha_eth.c:2362:13: warning: ‘airoha_eth_gdm4_set_speed_mode’ defined but not used [-Wunused-function]

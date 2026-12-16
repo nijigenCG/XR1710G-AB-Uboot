@@ -1,0 +1,89 @@
+# Build only in a new NAS scratch directory. No flash or deployment target.
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+SRC := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+export SOURCE_DATE_EPOCH := 1797298560
+BASE_SHA := f1dd7b6290a49e143084eb2a30d6174c80a688198c1c75660017b2d529769aa0
+ITS = bash "$(S)/scripts/mkits.sh" -A arm64 -C gzip -a 0x80200000 -e 0x80200000 -v 6.18.60 -k kernel-1 -c config-1 -H sha256
+.PHONY: all
+all: rescue.fit.lab A.fit.lab B.fit.lab
+
+base.ok:
+	test -f "$(F)" && test -x "$(L)/usr/gen_init_cpio"
+	echo "$(BASE_SHA)  $(F)" | sha256sum -c -
+	for p in kernel-1 rootfs-1 fdt-1; do dd if="$(F)" of="$$p" bs=1M iflag=skip_bytes,count_bytes skip=$$(fdtget -tu "$(F)" /images/$$p data-position) count=$$(fdtget -tu "$(F)" /images/$$p data-size) status=none; done
+	unsquashfs4 -processors 2 -no-progress -d root -excludes rootfs-1 dev/console
+	test "$$(fdtget fdt-1 / model)" = "Gemtek XR1710G"
+	touch $@
+
+rescue.fit.lab: base.ok $(SRC)rescue.cpio.list $(SRC)rescue.init
+	cp "$(SRC)rescue.init" rescue.init
+	"$(L)/usr/gen_init_cpio" -t $(SOURCE_DATE_EPOCH) -o rescue.cpio "$(SRC)rescue.cpio.list"
+	cp fdt-1 rescue.dtb
+	fdtput -d rescue.dtb /chosen rootdisk bootargs-append
+	fdtput -t s rescue.dtb /chosen bootargs "console=ttyS0,115200 earlycon rdinit=/init"
+	for dev in spi@1fa10000 pcie@1fc00000 pcie@1fc20000 pcie@1fc40000 npu@1e900000 ethernet@1fb50000/ethernet@2 ethernet@1fb50000/ethernet@4 switch@1fb58000/ports/port@2; do fdtput -t s rescue.dtb /soc/$$dev status disabled; done
+	fdtput -d rescue.dtb /soc/ethernet@1fb50000 airoha,npu
+	for dev in ethernet@1fb50000/ethernet@1 switch@1fb58000/ports/port@1; do fdtput -d rescue.dtb /soc/$$dev nvmem-cells nvmem-cell-names; done
+	$(ITS) -D XR1710G-RAM-DIAG -i rescue.cpio -d rescue.dtb -o rescue.its
+	sed -i '/type = "ramdisk";/a\			compression = "none";' rescue.its
+	mkimage -f rescue.its $@
+	test "$$(stat -c %s $@)" -le 33554432
+
+
+system.pagesync: base.ok
+	cp -a root labroot
+	for p in sbin/sysupgrade sbin/firstboot sbin/factoryreset usr/sbin/fw_setenv usr/libexec/rpcd/luci.airoha_{factory,recovery}; do test -e labroot/$$p; ln -sfn /bin/false labroot/$$p; done
+	unsquashfs4 -processors 2 -no-progress -pf original.pf rootfs-1
+	LC_ALL=C sed -E '1,/^#$$/s@^(sbin/(sysupgrade|firstboot|factoryreset)|usr/sbin/fw_setenv|usr/libexec/rpcd/luci.airoha_(factory|recovery)) [RS] ([0-9]+) .*@\1 S \4 777 0 0 /bin/false@' original.pf > lab.pf
+	env -u SOURCE_DATE_EPOCH mksquashfs4 - lab.squashfs -pf lab.pf -noappend -no-progress -processors 2 -comp xz -b 262144 -no-xattrs -mkfs-time $(SOURCE_DATE_EPOCH)
+	mv lab.squashfs system.sq
+	dd if=system.sq of=$@ bs=4096 conv=sync status=none
+	unsquashfs4 -processors 2 -no-progress -d verify -excludes system.sq dev/console
+	diff -qr --no-dereference labroot verify
+
+A.fit.lab B.fit.lab: %.fit.lab: base.ok system.pagesync
+	cp fdt-1 $*.dtb
+	slot=$$(echo $* | tr AB ab); \
+	fdtput -t s $*.dtb /chosen xr-slot $$slot; \
+	fdtput -t s $*.dtb /chosen bootargs "console=ttyS0,115200 earlycon ubi.block=0,fit_$$slot root=/dev/fit0 rootwait fstools_overlay_name=data_$$slot"; \
+	fdtput -t s $*.dtb /soc/spi@1fa10000/nand@0/partitions/partition@700000/volumes/ubi-volume-fit volname fit_$$slot
+	$(ITS) -D XR1710G-LAB-$* -r system -d $*.dtb -o $*.its
+	mkimage -E -B 0x1000 -p 0x1000 -f $*.its $@
+	test "$$(stat -c %s $@)" -le 67108864
+
+.PHONY: smoke
+smoke: all
+	python3 "$(SRC)inspect_fit.py"
+	gzip -dc kernel-1 > Image
+	(sleep 8; echo "pmemsave 0x40000000 0x10000000 ram.dump"; echo quit) | timeout 22 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 256M -nodefaults -nographic -nic none -monitor stdio -kernel Image -initrd rescue.cpio -append "console=ttyS0,115200 earlycon ubi.block=0,fit root=/dev/fit0 rootwait" >qemu.log 2>&1
+	LC_ALL=C strings ram.dump | grep -E '^XR-RAM-PID1-READY$$|^XR-IP-OK$$|^Kernel command line: console|^Freeing initrd memory:|^Warning: unable to open an initial console|^Run /init as init process' > smoke.log
+	grep -Fx XR-RAM-PID1-READY smoke.log
+	grep -Fx XR-IP-OK smoke.log
+
+
+UB_SHA := 4f42ab796f4a3715328474a97189cd153a4a0f07dd0f15185ea424b8256be53f
+export KBUILD_BUILD_USER := xr
+export KBUILD_BUILD_HOST := lab
+.PHONY: boot-test serial-test
+boot-test:
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror "$(SRC)test_boot.c" -o boot-test.bin
+	./boot-test.bin
+serial-test:
+	python3 -B "$(SRC)test_serial.py"
+
+u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile
+	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
+	mkdir upstream
+	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
+	cp "$(SRC)xrboot.c" upstream/board/airoha/an7581/
+	patch -d upstream -p1 < "$(SRC)lab-factory.patch"
+	echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile
+	$(MAKE) -C upstream xr1710g_defconfig
+	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
+	grep -qx CONFIG_ENV_IS_IN_UBI=y upstream/.config
+	grep -qx '# CONFIG_ENV_UBI_VOLUME_CREATE is not set' upstream/.config
+	$(MAKE) -C upstream -j5
+	grep -w do_xrboot upstream/u-boot.sym
+	test "$$(stat -c %s upstream/u-boot.img)" -le 1048576
+	cp upstream/u-boot.img $@

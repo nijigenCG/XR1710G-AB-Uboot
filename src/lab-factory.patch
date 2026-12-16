@@ -1,0 +1,5 @@
+--- a/board/airoha/an7581/an7581_rfb.c
++++ b/board/airoha/an7581/an7581_rfb.c
+@@ -663,2 +662,0 @@
+-	if (xr1710g_ubi_layout_available)
+-		xr1710g_sync_factory_part(ubi_part);

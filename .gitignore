@@ -1,0 +1,17 @@
+lab/
+.tmp/
+__pycache__/
+*.lab
+*.img
+*.itb
+*.bin
+*.dump
+*.log
+*.tar*
+*.cpio
+*.sq
+*.pf
+*.dtb
+*.pem
+*.key
+.DS_Store

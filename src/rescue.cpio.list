@@ -1,0 +1,39 @@
+dir /dev 0755 0 0
+dir /proc 0555 0 0
+dir /sys 0555 0 0
+dir /tmp 1777 0 0
+dir /lib 0755 0 0
+dir /bin 0755 0 0
+dir /sbin 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+nod /dev/null 0666 0 0 c 1 3
+nod /dev/kmsg 0600 0 0 c 1 11
+nod /dev/tty 0666 0 0 c 5 0
+nod /dev/ttyS0 0600 0 0 c 4 64
+file /init rescue.init 0755 0 0
+slink /sbin/init /init 0777 0 0
+file /lib/libc.so root/lib/libc.so 0755 0 0
+slink /lib/ld-musl-aarch64.so.1 libc.so 0777 0 0
+file /lib/libgcc_s.so.1 root/lib/libgcc_s.so.1 0755 0 0
+file /bin/busybox root/bin/busybox 0755 0 0
+slink /bin/sh busybox 0777 0 0
+slink /bin/ash busybox 0777 0 0
+slink /bin/cat busybox 0777 0 0
+slink /bin/grep busybox 0777 0 0
+slink /bin/mount busybox 0777 0 0
+slink /bin/sleep busybox 0777 0 0
+slink /bin/ip busybox 0777 0 0
+slink /bin/ifconfig busybox 0777 0 0
+slink /bin/ping busybox 0777 0 0
+slink /bin/dmesg busybox 0777 0 0
+slink /bin/ls busybox 0777 0 0
+slink /bin/ps busybox 0777 0 0
+slink /bin/sha256sum busybox 0777 0 0
+slink /bin/uname busybox 0777 0 0
+slink /bin/reboot busybox 0777 0 0
+slink /bin/sync busybox 0777 0 0
+slink /bin/hexdump busybox 0777 0 0
+slink /bin/readlink busybox 0777 0 0
+slink /bin/tr busybox 0777 0 0
+slink /bin/cut busybox 0777 0 0
+slink /bin/mkdir busybox 0777 0 0

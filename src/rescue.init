@@ -1,0 +1,22 @@
+#!/bin/sh
+# Standalone RAM diagnostic PID 1. No sysupgrade, UBI attach, SSH or DHCP.
+export PATH=/bin
+mount -t proc proc /proc || exit 1
+mount -t sysfs sysfs /sys || exit 1
+echo "XR1710G R0 | RAM diagnostics | no persistent writes"
+if grep -q '^mtd[0-9]' /proc/mtd 2>/dev/null || [ -e /sys/class/ubi/ubi0 ]; then
+    echo "Unexpected flash device. Network diagnostics inhibited."
+elif [ -e /sys/class/net/lan3 ]; then
+    ip link set cpu up && ip link set lan3 up &&
+        ip addr add 192.168.255.1/24 dev lan3 &&
+        echo "LAN3 192.168.255.1/24 | isolated link only" ||
+        echo "LAN3 configuration failed"
+else
+    echo "LAN3 missing, inspect ip link and dmesg"
+fi
+ip link show lo >/dev/null && printf "<5>XR-IP-%s\n" OK >/dev/kmsg
+printf '<5>XR-RAM-PID%s-%s\n' "$$" "READY" >/dev/kmsg
+while :; do
+    /bin/sh -i </dev/console >/dev/console 2>&1
+    sleep 2
+done
