@@ -153,7 +153,7 @@ store-test: transaction-test
 .PHONY: ubi-test
 ubi-test: store-test admit-test
 	test -f "$(TARGET)/usr/lib/libubi-utils.a"
-	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_live.c test_ubi.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o ab-test/check-ubi
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_health.c ab_live.c test_ubi.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o ab-test/check-ubi
 	./ab-test/check-ubi
 	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) "$(SRC)test_admit.c" -L"$(TARGET)/usr/lib" -lcrypto -pthread -o ab-test/check-admit-musl
 	cd ab-test && ./check-admit-musl

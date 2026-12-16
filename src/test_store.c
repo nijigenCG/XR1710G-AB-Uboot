@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* This test replaces only the transport. No Linux device is opened. */
-#include "ab_store.h"
+#define _GNU_SOURCE
+#include "ab_health.c"
 #include "ab_env.h"
 #include <assert.h>
 #include <openssl/evp.h>
@@ -205,10 +206,53 @@ static void exercise(char stable, const char *file)
 	assert(ab_clear());
 	ab_end();
 	assert(!ab_begin(&s));
-	struct trial t={.img=img};
-	for (int i=0;i<60;i+=5)
-		assert(ab_observe(&t,img.ticket,i,ALL_OK)==WAIT);
-	assert(ab_observe(&t,img.ticket,60,ALL_OK)==CONFIRMED);
+	EVP_PKEY_CTX *ctx=EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519,NULL);
+	EVP_PKEY *key=NULL;
+	assert(ctx && EVP_PKEY_keygen_init(ctx)==1 && EVP_PKEY_keygen(ctx,&key)==1);
+	EVP_PKEY_CTX_free(ctx);
+	struct challenge c;
+	unsigned char sig[64];
+	unsigned local=SPACE|BRIDGE|NPU_OK;
+	int before=writes;
+	for (int mode=0;mode<=11;mode++) {
+		struct gate g={.trial={.img=img,.trial_only=mode==6}};
+		enum result rc=WAIT;
+		for (unsigned i=1;i<180 && rc==WAIT;i++) {
+			uint64_t ms=i*1000+123;
+			assert(!issue(&g,&c,ms) && issue(&g,&c,ms));
+			if (mode==0) c.ticket[0]^=1;
+			if (mode==1) c.slot^=1;
+			if (mode==2) c.digest[0]^=1;
+			if (mode!=3 || i==1) {
+				EVP_MD_CTX *md=EVP_MD_CTX_new();
+				size_t n=sizeof(sig);
+				assert(md && EVP_DigestSignInit(md,NULL,NULL,NULL,key)==1 &&
+				       EVP_DigestSign(md,sig,&n,(void *)&c,sizeof(c))==1 && n==64);
+				EVP_MD_CTX_free(md);
+			}
+			if (mode==4) g.issued=ms>2000 ? ms-2001 : 0;
+			rc=sample(&g,ms,mode==5?24:24-i%5,
+				  mode==7 || mode==9 || mode==10 || (mode==11 && i==63)?BRIDGE:local,
+				  key,mode==8?NULL:sig);
+			if (mode==11) assert(rc==(i<124?WAIT:CONFIRMED));
+		}
+		if (mode==11) {
+			assert(rc==CONFIRMED);
+			break;
+		}
+		assert(rc==WAIT && writes==before);
+		if (mode==9) env[0].crc[0]^=1;
+		if (mode==10) fault=7;
+		assert(sample(&g,180000,24,local,key,NULL)==
+		       (mode>=9?UNCERTAIN:ROLLBACK));
+		assert(writes==before && sample(&g,181000,24,local,key,NULL)==UNCERTAIN);
+		memcpy(env,consumed,sizeof(env));
+		fault=0;
+		ab_end();
+		assert(!ab_begin(&s));
+	}
+	EVP_PKEY_free(key);
+	puts("PASS health: ticket, slot, digest, replay, expiry, stalled WDT, trial only, local fault, absent peer, CRC, mounts, recovery");
 	ab_end();
 	assert(env_pair(env,pair)==1 && pair[0].stable==slot && pair[1].stable==slot);
 	assert(!pair[0].pending && !pair[1].pending);

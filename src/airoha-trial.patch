@@ -1,0 +1,21 @@
+--- a/drivers/watchdog/airoha_wdt.c
++++ b/drivers/watchdog/airoha_wdt.c
+@@ -49 +49,5 @@
+-static bool nowayout = WATCHDOG_NOWAYOUT;
++/* Opt in only for a consumed XR trial. Kernel feeds until first open. */
++static bool trial_arm;
++module_param(trial_arm, bool, 0444);
++
++static bool nowayout = WATCHDOG_NOWAYOUT;
+@@ -167 +171,10 @@
+-	ret = devm_watchdog_register_device(dev, wdog_dev);
++	if (trial_arm) {
++		if (!IS_ENABLED(CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED) ||
++		    !wdog_dev->timeout || wdog_dev->timeout > wdog_dev->max_timeout)
++			return -EINVAL;
++		airoha_wdt_start(wdog_dev);
++		airoha_wdt_ping(wdog_dev);
++		set_bit(WDOG_HW_RUNNING, &wdog_dev->status);
++	}
++
++	ret = devm_watchdog_register_device(dev, wdog_dev);

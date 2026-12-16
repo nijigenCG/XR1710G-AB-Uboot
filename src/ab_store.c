@@ -134,6 +134,22 @@ enum result ab_observe(struct trial *trial, const char *ticket, uint32_t now,
 	return rc;
 }
 
+/* ROLLBACK alone is not permission to reset. Revalidate both durable
+ * copies and live mounts under the same transaction lock. */
+bool ab_consumed(const struct image *img)
+{
+	struct record pair[2];
+	if (!locked || !finished || !img || img->slot!=active.mounts.running ||
+	    img->ticket[32] || media_running(img->slot,img->ticket) || read_pair(pair))
+		return false;
+	for (int i=0;i<2;i++)
+		if (pair[i].stable!=(img->slot=='a'?'b':'a') ||
+		    pair[i].pending!=img->slot || pair[i].tries!='0' ||
+		    memcmp(pair[i].ticket,img->ticket,33) || memcmp(pair[i].sha,img->sha,32))
+			return false;
+	return true;
+}
+
 void ab_end(void)
 {
 	if (locked) media_unlock();

@@ -19,6 +19,7 @@ int ab_stage(const struct image *img);
 int ab_clear(void);
 enum result ab_observe(struct trial *trial, const char *ticket, uint32_t now,
 		       unsigned health);
+bool ab_consumed(const struct image *img);
 void ab_end(void);
 
 /* Internal transport. No user-supplied paths or arbitrary volume IDs. */

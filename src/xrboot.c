@@ -141,7 +141,7 @@ static void launch(const char *slot, const char *ticket, const char *sha)
 		volume = "fit";
 	}
 	if (ticket)
-		snprintf(args, sizeof(args), "%s xr_trial=%s", base, ticket);
+		snprintf(args, sizeof(args), "%s xr_trial=%s airoha_wdt.trial_arm=1 watchdog.open_timeout=90", base, ticket);
 	else
 		snprintf(args, sizeof(args), "%s", base);
 	if (!env_set("bootargs", args) && !read_fit(volume, sha))

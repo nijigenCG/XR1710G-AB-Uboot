@@ -80,6 +80,7 @@ static int read_fit(const char *name, const char *expected)
 {
 	char line[64];
 	assert(!!expected == !!strstr(args,"xr_trial="));
+	assert(!!expected == !!strstr(args," airoha_wdt.trial_arm=1 watchdog.open_timeout=90"));
 	snprintf(line,sizeof(line),"ubi read 0x81800000 %s",name);
 	return run_command(line,0);
 }
