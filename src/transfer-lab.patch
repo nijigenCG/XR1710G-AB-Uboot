@@ -1,0 +1,88 @@
+--- a/net/lwip/httpd_recovery.c
++++ b/net/lwip/httpd_recovery.c
+@@ -58,0 +59,7 @@
++#undef crc32
++#include <u-boot/crc.h>
++#define XR_BYTES 21582131U
++#define XR_CRC 0x3c187727U
++static void *xr_owner;
++static u32 xr_bytes, xr_crc;
++static bool xr_bad, xr_pass;
+@@ -2614 +2620,4 @@
+-        static const char msg[] = "XR1710G RAM NET LAB GET ONLY\n";
++        static const char msg[] = "XR1710G TRANSFER LAB 3\n";
++        static const char ok[] = "XR3 PASS 21582131 3c187727\n";
++        if (xr_pass && !strcmp(name, "/xr3-ok"))
++            return recovery_open_custom_response(file, "text/plain", ok, sizeof(ok)-1);
+@@ -2706,2 +2715,11 @@
+-    if (XR_NET_LAB)
+-        return ERR_ARG;
++    if (XR_NET_LAB) {
++        if (!connection || xr_owner || !uri || strcmp(uri, "/xr3-test") ||
++            content_len != XR_BYTES || !post_auto_wnd)
++            return ERR_ARG;
++        xr_owner = connection;
++        xr_bytes = xr_crc = 0;
++        xr_bad = xr_pass = false;
++        *post_auto_wnd = 0;
++        printf("XR3 begin %u\n", XR_BYTES);
++        return ERR_OK;
++    }
+@@ -2839,0 +2858,30 @@
++	if (XR_NET_LAB) {
++		if (!p)
++			return ERR_ARG;
++		if (!xr_owner || connection != xr_owner) {
++			pbuf_free(p);
++			return ERR_ARG;
++		}
++		recved = p->tot_len;
++		for (q = p; q; q = q->next) {
++			const u8 *data = q->payload;
++			unsigned i;
++
++			if (q->len > XR_BYTES - xr_bytes) {
++				xr_bad = true;
++				break;
++			}
++			for (i = 0; i < q->len; i++)
++				if (data[i] != (u8)(xr_bytes + i))
++					xr_bad = true;
++			xr_crc = crc32(xr_crc, data, q->len);
++			xr_bytes += q->len;
++		}
++		pbuf_free(p);
++#if LWIP_HTTPD_POST_MANUAL_WND
++		if (recved)
++			httpd_post_data_recved(connection, recved);
++#endif
++		return ERR_OK;
++	}
++
+@@ -2866,0 +2915,12 @@
++    if (XR_NET_LAB) {
++        strlcpy(response_uri, "/fail.html", response_uri_len);
++        if (!xr_owner || connection != xr_owner)
++            return;
++        xr_pass = !xr_bad && xr_bytes == XR_BYTES && xr_crc == XR_CRC;
++        if (xr_pass)
++            strlcpy(response_uri, "/xr3-ok", response_uri_len);
++        printf("XR3 %s bytes=%u crc=%08x\n", xr_pass ? "PASS" : "FAIL",
++               xr_bytes, xr_crc);
++        xr_owner = NULL;
++        return;
++    }
+@@ -3084,0 +3145,3 @@
++	xr_owner = NULL;
++	xr_bad = xr_pass = false;
++	xr_bytes = xr_crc = 0;
+@@ -3143 +3206 @@
+-		printf("XR RAM lab: DHCP and uploads disabled, 90s window\n");
++		printf("XR RAM lab: XR3 test only, DHCP and flashing disabled, 180s window\n");
+@@ -3163 +3226 @@
+-	while (get_timer(started) < 90000) {
++	while (get_timer(started) < 180000) {
+@@ -3196,0 +3260,3 @@
++	if (xr_owner)
++		printf("XR3 incomplete bytes=%u crc=%08x\n", xr_bytes, xr_crc);
++	xr_owner = NULL;

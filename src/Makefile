@@ -72,9 +72,10 @@ boot-test:
 serial-test:
 	python3 -B "$(SRC)test_serial.py"
 
-qdma.img.lab: $(SRC)qdma-lab.patch
-wan.img.lab qdma.img.lab: $(SRC)wan-lab.patch
-u-boot.img.lab wan.img.lab qdma.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
+transfer.img.lab: $(SRC)transfer-lab.patch
+qdma.img.lab transfer.img.lab: $(SRC)qdma-lab.patch
+wan.img.lab qdma.img.lab transfer.img.lab: $(SRC)wan-lab.patch
+u-boot.img.lab wan.img.lab qdma.img.lab transfer.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
 	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
 	mkdir upstream
 	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
@@ -82,13 +83,14 @@ u-boot.img.lab wan.img.lab qdma.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch 
 	patch -d upstream -p1 < "$(SRC)lab-factory.patch"
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)10g.patch"
 	@if test "$@" != u-boot.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)wan-lab.patch"; else echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile; fi
-	@if test "$@" = qdma.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)qdma-lab.patch"; fi
+	@if test -n "$(filter qdma.img.lab transfer.img.lab,$@)"; then patch -d upstream -p1 --fuzz=0 < "$(SRC)qdma-lab.patch"; fi
+	@if test "$@" = transfer.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)transfer-lab.patch"; fi
 	$(MAKE) -C upstream xr1710g_defconfig
 	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
 	grep -qx CONFIG_ENV_IS_IN_UBI=y upstream/.config
 	grep -qx '# CONFIG_ENV_UBI_VOLUME_CREATE is not set' upstream/.config
 	$(MAKE) -C upstream -j5
-	grep -w $(if $(filter wan.img.lab qdma.img.lab,$@),xr_net_snapshot,do_xrboot) upstream/u-boot.sym
+	grep -w $(if $(filter wan.img.lab qdma.img.lab transfer.img.lab,$@),xr_net_snapshot,do_xrboot) upstream/u-boot.sym
 	test "$$(stat -c %s upstream/u-boot.img)" -le 1048576
 	cp upstream/u-boot.img $@
 
@@ -96,7 +98,8 @@ u-boot.img.lab wan.img.lab qdma.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch 
 xr10g-ram.fit.lab: u-boot.img.lab
 xrwan-ram.fit.lab: wan.img.lab
 xrqdma-ram.fit.lab: qdma.img.lab
-xr10g-ram.fit.lab xrwan-ram.fit.lab xrqdma-ram.fit.lab:
+xrtransfer-ram.fit.lab: transfer.img.lab
+xr10g-ram.fit.lab xrwan-ram.fit.lab xrqdma-ram.fit.lab xrtransfer-ram.fit.lab:
 	echo "44e8911c55d3e8f2a8be1befb8a8d892047780ab46850057949a661ec2e45953  $(SLOT)" | sha256sum -c -
 	tail -c +8449 "$(SLOT)" > original.fit
 	dumpimage -T flat_dt -p 0 -o control.dtb original.fit
@@ -119,3 +122,9 @@ test-qdma: qdma.img.lab
 	sed -n '/^#define QDMA_DESC_.*_MASK /p; /^static int airoha_eth_recv_qdma(/,/^}/ { /desc = &q->desc\[q->head\];/,/msg1 = le32_to_cpu(desc->msg1);/ { /msg1 = le32_to_cpu(desc->msg1);/!p; }; }' upstream/drivers/net/airoha_eth.c > rx_path.h
 	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_qdma.c" -o test-qdma.bin
 	./test-qdma.bin
+
+.PHONY: test-transfer
+test-transfer: transfer.img.lab
+	awk '/^#define XR_BYTES /,/^static bool xr_bad/ {print} /^(err_t|void) httpd_post_(begin|receive_data|finished)\(/ {fn=1} fn {print; if (/^(    |\t)}$$/) {print "}"; fn=0}}' upstream/net/lwip/httpd_recovery.c > xr3_callbacks.h
+	$(CC) -I. -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -O2 "$(SRC)test_transfer.c" -lz -o test-transfer.bin
+	./test-transfer.bin
