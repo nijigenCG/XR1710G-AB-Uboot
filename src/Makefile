@@ -72,28 +72,31 @@ boot-test:
 serial-test:
 	python3 -B "$(SRC)test_serial.py"
 
-wan.img.lab: $(SRC)wan-lab.patch
-u-boot.img.lab wan.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
+qdma.img.lab: $(SRC)qdma-lab.patch
+wan.img.lab qdma.img.lab: $(SRC)wan-lab.patch
+u-boot.img.lab wan.img.lab qdma.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
 	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
 	mkdir upstream
 	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
 	cp "$(SRC)xrboot.c" upstream/board/airoha/an7581/
 	patch -d upstream -p1 < "$(SRC)lab-factory.patch"
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)10g.patch"
-	@if test "$@" = wan.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)wan-lab.patch"; else echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile; fi
+	@if test "$@" != u-boot.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)wan-lab.patch"; else echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile; fi
+	@if test "$@" = qdma.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)qdma-lab.patch"; fi
 	$(MAKE) -C upstream xr1710g_defconfig
 	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
 	grep -qx CONFIG_ENV_IS_IN_UBI=y upstream/.config
 	grep -qx '# CONFIG_ENV_UBI_VOLUME_CREATE is not set' upstream/.config
 	$(MAKE) -C upstream -j5
-	grep -w $(if $(filter wan.img.lab,$@),xr_net_snapshot,do_xrboot) upstream/u-boot.sym
+	grep -w $(if $(filter wan.img.lab qdma.img.lab,$@),xr_net_snapshot,do_xrboot) upstream/u-boot.sym
 	test "$$(stat -c %s upstream/u-boot.img)" -le 1048576
 	cp upstream/u-boot.img $@
 
 # RAM test only. Reuse the verified XR1710G control DT and shim, no slot prefix.
 xr10g-ram.fit.lab: u-boot.img.lab
 xrwan-ram.fit.lab: wan.img.lab
-xr10g-ram.fit.lab xrwan-ram.fit.lab:
+xrqdma-ram.fit.lab: qdma.img.lab
+xr10g-ram.fit.lab xrwan-ram.fit.lab xrqdma-ram.fit.lab:
 	echo "44e8911c55d3e8f2a8be1befb8a8d892047780ab46850057949a661ec2e45953  $(SLOT)" | sha256sum -c -
 	tail -c +8449 "$(SLOT)" > original.fit
 	dumpimage -T flat_dt -p 0 -o control.dtb original.fit
@@ -110,3 +113,9 @@ test-10g: u-boot.img.lab
 	sed -n '/^#define AIROHA_RECOVERY_LINK_POLL_MS/p; /^static void airoha_gdm4_recovery_prime(struct airoha_eth \*eth)$$/,/^}/p; /^void airoha_recovery_poll_link(struct udevice \*dev)$$/,/^}/p' upstream/drivers/net/airoha_eth.c > driver_parts.h
 	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_10g.c" -o test-10g.bin
 	./test-10g.bin
+
+.PHONY: test-qdma
+test-qdma: qdma.img.lab
+	sed -n '/^#define QDMA_DESC_.*_MASK /p; /^static int airoha_eth_recv_qdma(/,/^}/ { /desc = &q->desc\[q->head\];/,/msg1 = le32_to_cpu(desc->msg1);/ { /msg1 = le32_to_cpu(desc->msg1);/!p; }; }' upstream/drivers/net/airoha_eth.c > rx_path.h
+	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_qdma.c" -o test-qdma.bin
+	./test-qdma.bin

@@ -1,0 +1,138 @@
+--- a/drivers/net/airoha_eth.c
++++ b/drivers/net/airoha_eth.c
+@@ -617,0 +618,4 @@
++	bool rx_head_aligned;
++	bool rx_drop_chain;
++	u32 submitted, pending_timeout, submit_timeout;
++	u32 seen, overflow, rejected, arp;
+@@ -4624,0 +4629 @@
++	q->rx_head_aligned = q->rx_drop_chain = false;
+@@ -4814,11 +4818,0 @@
+-}
+-
+-static void airoha_qdma_sync_rx_head(struct airoha_qdma *qdma,
+-				     struct airoha_queue *q, int qid)
+-{
+-	u16 dma_idx;
+-
+-	dma_idx = FIELD_GET(RX_RING_DMA_IDX_MASK,
+-			    airoha_qdma_rr(qdma, REG_RX_DMA_IDX(qid)));
+-	if (dma_idx < q->ndesc)
+-		q->head = dma_idx;
+@@ -4877,0 +4872 @@
++	q->submitted = q->pending_timeout = q->submit_timeout = 0;
+@@ -4891,0 +4887,2 @@
++	q->rx_head_aligned = q->rx_drop_chain = false;
++	q->seen = q->overflow = q->rejected = q->arp = 0;
+@@ -5311,0 +5309,16 @@
++	struct airoha_qdma *dma = &eth->qdma[0];
++	struct airoha_queue *tx = &dma->q_tx[0], *rx = &dma->q_rx[0];
++
++	printf("XR %s q0 cfg=%08x txcpu=%x txdma=%x head=%u pending=%u "
++	       "submitted=%u timeout[new=%u prior=%u]\n", phase,
++	       airoha_qdma_rr(dma, REG_QDMA_GLOBAL_CFG),
++	       airoha_qdma_rr(dma, REG_TX_CPU_IDX(0)),
++	       airoha_qdma_rr(dma, REG_TX_DMA_IDX(0)), tx->head, tx->pending,
++	       tx->submitted, tx->submit_timeout, tx->pending_timeout);
++	printf("XR %s GDM4 rx=%u drop=%u tx=%u txdrop=%u "
++	       "q0 head=%u seen=%u overflow=%u rejected=%u arp=%u\n", phase,
++	       airoha_fe_rr(eth, REG_FE_GDM_RX_OK_PKT_CNT_L(4)),
++	       airoha_fe_rr(eth, REG_FE_GDM_RX_ETH_DROP_CNT(4)),
++	       airoha_fe_rr(eth, REG_FE_GDM_TX_OK_PKT_CNT_L(4)),
++	       airoha_fe_rr(eth, REG_FE_GDM_TX_ETH_DROP_CNT(4)),
++	       rx->head, rx->seen, rx->overflow, rx->rejected, rx->arp);
+@@ -5333 +5346 @@
+-	int i, qid, ret;
++	int i, ret;
+@@ -5359 +5371,0 @@
+-	qid = 0;
+@@ -5363 +5374,0 @@
+-		struct airoha_queue *q;
+@@ -5369 +5379,0 @@
+-		q = &qdma->q_rx[qid];
+@@ -5373,8 +5382,0 @@
+-		/*
+-		 * On XR1710G the QDMA RX engine reports an initial DMA index of
+-		 * 2 as soon as RX DMA is enabled, and the first completed
+-		 * descriptors then appear starting at that slot rather than at
+-		 * descriptor 0. Track the hardware start position so the U-Boot
+-		 * RX path looks at the same descriptor the engine will fill.
+-		 */
+-		airoha_qdma_sync_rx_head(qdma, q, qid);
+@@ -5464,0 +5467 @@
++			q->pending_timeout++;
+@@ -5495,0 +5499 @@
++	q->submitted++;
+@@ -5502,0 +5507 @@
++		q->submit_timeout++;
+@@ -5642,2 +5647,2 @@
+-	int qid;
+-	int n;
++	bool more;
++	int n, qid;
+@@ -5652,5 +5657,9 @@
+-	if (!(desc_ctrl & QDMA_DESC_DONE_MASK)) {
+-		for (n = 1; n < q->ndesc; n++) {
+-			u16 idx = (q->head + n) % q->ndesc;
+-
+-			desc = &q->desc[idx];
++	/*
++	 * XR1710G can start filling RX at descriptor 2 even though software reset
++	 * the consumer to 0. Find that initial even descriptor once, then keep
++	 * strict ring order. Runtime scanning would rediscover an already-consumed
++	 * even descriptor, which remains DONE until its odd partner is recycled.
++	 */
++	if (!(desc_ctrl & QDMA_DESC_DONE_MASK) && !q->rx_head_aligned) {
++		for (n = 2; n < q->ndesc; n += 2) {
++			desc = &q->desc[n];
+@@ -5663 +5672 @@
+-			q->head = idx;
++			q->head = n;
+@@ -5666,4 +5675,5 @@
+-
+-		if (n == q->ndesc)
+-			return -EAGAIN;
+-	}
++	}
++
++	if (!(desc_ctrl & QDMA_DESC_DONE_MASK))
++		return -EAGAIN;
++	q->rx_head_aligned = true;
+@@ -5675,0 +5686,16 @@
++	q->seen++;
++	if (desc_ctrl & QDMA_DESC_DROP_MASK)
++		q->overflow++;
++	more = !!(desc_ctrl & QDMA_DESC_MORE_MASK);
++	/*
++	 * U-Boot has no scatter-gather RX API. Drain every descriptor in a
++	 * scattered frame, and reject lengths outside the mapped RX buffer.
++	 * RX bit 30 reports overflow and is not a reliable validity flag.
++	 */
++	if (q->rx_drop_chain || !length || length > AIROHA_RX_BUF_SIZE || more) {
++		q->rejected++;
++		q->rx_drop_chain = more;
++		airoha_qdma_recycle_rx_desc(qdma, q, qid);
++		return -EAGAIN;
++	}
++
+@@ -5709,13 +5735,2 @@
+-	/*
+-	 * The Linux driver does not discard RX frames solely due to
+-	 * QDMA_DESC_DROP_MASK. On XR1710G 10G recovery we now see
+-	 * GDM4 traffic arriving with SPORT 0x18 and this bit set,
+-	 * so keep those frames visible to the network stack instead
+-	 * of dropping them unconditionally in U-Boot.
+-	 */
+-	if ((desc_ctrl & QDMA_DESC_DROP_MASK) &&
+-	    !(airoha_recovery_accept_gdm4_rx() && sport == 0x18)) {
+-		airoha_qdma_recycle_rx_desc(qdma, q, qid);
+-		return -EAGAIN;
+-	}
+-
++	if (length >= ETH_HLEN && packet[12] == 0x08 && packet[13] == 0x06)
++		q->arp++;
+--- a/board/airoha/an7581/an7581_rfb.c
++++ b/board/airoha/an7581/an7581_rfb.c
+@@ -668 +668 @@
+-	env_set("recovery_port", "wan");
++	env_set("recovery_port", "10g");
