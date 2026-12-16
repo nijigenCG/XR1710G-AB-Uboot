@@ -72,12 +72,13 @@ boot-test:
 serial-test:
 	python3 -B "$(SRC)test_serial.py"
 
-u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile
+u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
 	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
 	mkdir upstream
 	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
 	cp "$(SRC)xrboot.c" upstream/board/airoha/an7581/
 	patch -d upstream -p1 < "$(SRC)lab-factory.patch"
+	patch -d upstream -p1 --fuzz=0 < "$(SRC)10g.patch"
 	echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile
 	$(MAKE) -C upstream xr1710g_defconfig
 	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
@@ -87,3 +88,22 @@ u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile
 	grep -w do_xrboot upstream/u-boot.sym
 	test "$$(stat -c %s upstream/u-boot.img)" -le 1048576
 	cp upstream/u-boot.img $@
+
+# RAM test only. Reuse the verified XR1710G control DT and shim, no slot prefix.
+xr10g-ram.fit.lab: u-boot.img.lab
+	echo "44e8911c55d3e8f2a8be1befb8a8d892047780ab46850057949a661ec2e45953  $(SLOT)" | sha256sum -c -
+	tail -c +8449 "$(SLOT)" > original.fit
+	dumpimage -T flat_dt -p 0 -o control.dtb original.fit
+	dumpimage -T flat_dt -p 1 -o shim.bin original.fit
+	test "$$(fdtget -tx control.dtb / fit-base)" = 81800000
+	dtc -I dtb -O dts original.fit | awk '/^[[:space:]]*(timestamp|value) =/{next} /^[[:space:]]*data =/{n++; print "data = /incbin/(\"" (n==1?"control.dtb":n==2?"shim.bin":"upstream/u-boot.bin") "\");"; next} {print} END{if(n!=3) exit 1}' > lab.its
+	mkimage -f lab.its $@
+	test "$$(stat -c %s $@)" -le 1040128
+	n=0; for p in control.dtb shim.bin upstream/u-boot.bin; do dumpimage -T flat_dt -p $$n -o readback.bin $@; cmp readback.bin $$p; n=$$((n+1)); done
+	grep -w airoha_recovery_poll_link upstream/u-boot.sym
+
+.PHONY: test-10g
+test-10g: u-boot.img.lab
+	sed -n '/^#define AIROHA_RECOVERY_LINK_POLL_MS/p; /^static void airoha_gdm4_recovery_prime(struct airoha_eth \*eth)$$/,/^}/p; /^void airoha_recovery_poll_link(struct udevice \*dev)$$/,/^}/p' upstream/drivers/net/airoha_eth.c > driver_parts.h
+	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_10g.c" -o test-10g.bin
+	./test-10g.bin

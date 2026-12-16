@@ -1,0 +1,76 @@
+From da7e01c9832d1050dda3bcb3f321e139a1fa0533 Mon Sep 17 00:00:00 2001
+From: naoki66 <naoki66@163.com>
+Date: Sun, 9 Aug 2026 09:13:28 +0800
+Subject: [PATCH] fix(eth): proactively train 10G GDM4 link in recovery
+
+Backport to ab7fd65100f1. Only hunk context and offsets changed.
+
+--- a/drivers/net/airoha_eth.c
++++ b/drivers/net/airoha_eth.c
+@@ -260,0 +261 @@
++#define AIROHA_RECOVERY_LINK_POLL_MS 1000
+@@ -678,0 +680 @@
++	u16 gdm4_link_speed;
+@@ -4067,2 +4069,9 @@
+-		if (airoha_recovery_gdm4_candidate(eth))
+-			airoha_gdm4_ensure_ready(eth);
++		/*
++		 * Train the GDM4/USXGMII host link unconditionally in auto
++		 * mode. Gating the heavy bring-up on a live "candidate" link
++		 * deadlocks late cable plug-in: the RTL8261 host side only
++		 * forwards frames after this sequence, but candidate stays
++		 * false until the host link is trained, so a client plugged
++		 * straight into the 10G port never receives a DHCP OFFER.
++		 */
++		airoha_gdm4_ensure_ready(eth);
+@@ -4073,0 +4083,42 @@
++/*
++ * Periodic recovery link maintenance, called from the HTTP recovery main
++ * loop. Handles clients that plug into the 10G port after recovery has
++ * started and follows copper speed changes (1G/2.5G/5G/10G) so the FE-side
++ * GDM4 fragment sizes stay in sync with the negotiated copper link.
++ */
++void airoha_recovery_poll_link(struct udevice *dev)
++{
++	struct airoha_eth *eth = dev_get_priv(dev);
++	static ulong last_poll;
++	ulong now = get_timer(0);
++	u16 speed;
++	bool copper_up;
++
++	if (now - last_poll < AIROHA_RECOVERY_LINK_POLL_MS)
++		return;
++	last_poll = now;
++
++	if (!airoha_recovery_accept_gdm4_rx())
++		return;
++
++	speed = RTL8261_PHY_SPEED_10000M;
++	copper_up = false;
++	if (airoha_rtl8261_link_state_get(eth, RTL8261_PHY5_ADDR, &copper_up,
++					  NULL, &speed, NULL, NULL))
++		return;
++
++	if (!copper_up)
++		return;
++
++	/* Copper link negotiated at a new rate: refresh GDM4 fragment sizes. */
++	if (speed != eth->gdm4_link_speed) {
++		eth->gdm4_link_speed = speed;
++		airoha_eth_gdm4_sync_rtl8261(eth);
++	}
++
++	/* Copper is up but the host side is not forwarding yet: kick it. */
++	if (!airoha_usxgmii_link_up(eth) ||
++	    !airoha_eth_gdm4_have_rx_signal(eth))
++		airoha_gdm4_ensure_ready(eth);
++}
++
+@@ -4898,0 +4950 @@
++	eth->gdm4_link_speed = 0;
+--- a/net/lwip/httpd_recovery.c
++++ b/net/lwip/httpd_recovery.c
+@@ -55,0 +56 @@
++void airoha_recovery_poll_link(struct udevice *dev);
+@@ -3156,0 +3158 @@
++		airoha_recovery_poll_link(udev);
