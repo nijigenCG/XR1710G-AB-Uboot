@@ -91,10 +91,16 @@ func serve(c *net.UDPConn, ip net.IP, b []byte) error {
 	return nil
 }
 
-const factoryPrompt = "(?m)^ECNT> *$"
+const factoryPrompt = "(?m)^[ \\t]*ECNT> *$"
 const factoryVer = "U-Boot 2014.04-rc1 (Mar 15 2024 - 15:13:21) AXON 1.6"
 
 func (s *session) factoryHold() error {
+	if e := s.stockPrompt(); e != nil {
+		return e
+	}
+	return s.factoryIdentity(true)
+}
+func (s *session) stockPrompt() error {
 	if e := s.wait("(?m)^"+regexp.QuoteMeta(factoryVer)+"\\r?\\n", 120*time.Second); e != nil {
 		return fmt.Errorf("未确认原厂 AXON 1.6 启动横幅，停止")
 	}
@@ -107,9 +113,16 @@ func (s *session) factoryHold() error {
 	if e := s.wait(factoryPrompt, short); e != nil {
 		return e
 	}
-	for _, line := range []string{"ver=" + factoryVer, "vendor=ecnt", "board=an7581_evb", "bootcmd=flash read 0x602100 0x0FDF00 $loadaddr; bootm", "loadaddr=0x81800000", "ipaddr=" + boardIP, "serverip=" + hostIP} {
+	return nil
+}
+func (s *session) factoryIdentity(network bool) error {
+	lines := []string{"ver=" + factoryVer, "vendor=ecnt", "board=an7581_evb", "bootcmd=flash read 0x602100 0x0FDF00 $loadaddr; bootm", "loadaddr=0x81800000"}
+	if network {
+		lines = append(lines, "ipaddr="+boardIP, "serverip="+hostIP)
+	}
+	for _, line := range lines {
 		key := strings.SplitN(line, "=", 2)[0]
-		if e := s.ask("printenv "+key, "(?m)^"+regexp.QuoteMeta(line)+"\\r?\\n", short); e != nil {
+		if e := s.ask("printenv "+key, "(?m)^[ \\t]*"+regexp.QuoteMeta(line)+"[ \\t]*\\r*\\n", short); e != nil {
 			return fmt.Errorf("原厂参数 %s 不符或未读到，停止", key)
 		}
 		if e := s.wait(factoryPrompt, short); e != nil {
@@ -228,13 +241,7 @@ func (s *session) ram(b []byte) error {
 		return e
 	}
 	c.Close()
-	if e = s.send("bootm 0x81802100\r"); e != nil {
-		return e
-	}
-	if e = s.hold(); e != nil {
-		return fmt.Errorf("已请求 RAM 启动，未确认二级版本或本机 MAC。停止。%w", e)
-	}
-	return nil
+	return s.launchRAM()
 }
 func (s *session) slotReadback() error {
 	line := "test \"$(cat /tmp/sysinfo/board_name)\" = gemtek,xr1710g && test \"$(cat /sys/class/net/cpu/address)\" = " + deviceMAC + " && test \"$(cat /sys/class/mtd/mtd3/name)\" = chainloader && test \"$(cat /sys/class/mtd/mtd3/size)\" = 1048576 && test \"$(head -c 908722 /dev/mtd3ro | sha256sum | cut -d' ' -f1)\" = " + slotSHA + " && printf '\\n%s%s\\n' XR SLOTOK"

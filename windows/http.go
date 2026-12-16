@@ -33,9 +33,7 @@ func page(c *http.Client) bool {
 func startWeb(s *session, c *http.Client, viaRAM bool) error {
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
-			if viaRAM {
-				break
-			}
+
 			fmt.Println("自动模式未连通，尚未上传。临时切换 GDM4 万兆 LAN 专用模式并重新训练。")
 			if e := s.send("\x03"); e != nil {
 				return e

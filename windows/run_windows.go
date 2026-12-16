@@ -13,7 +13,7 @@ var private embed.FS
 
 func readAsset(name string) ([]byte, error) { return private.ReadFile("assets/" + name) }
 func run() error {
-	fmt.Println("XR1710G   /   Windows 救援 1.0 RC1   /   本机单槽 UBI 2.0")
+	fmt.Println("XR1710G   /   Windows 救援 1.0 RC2   /   本机单槽 UBI 2.0")
 	slot, e := slotImage()
 	if e != nil {
 		return e
@@ -37,7 +37,7 @@ func run() error {
 		return fmt.Errorf("无此选项")
 	}
 	fmt.Println("仅限现场隔离直连。请先确认引脚电平，只接 GND/RX/TX。切勿接 VCC。")
-	fmt.Println("网卡预设 192.168.255.2/24，另加 192.168.1.10/24 供原厂 TFTP。")
+	fmt.Println("串口拉起无需网线。如需写入镜像，仍需隔离有线直连 192.168.255.2/24。")
 	fmt.Print("串口：")
 	available := ports()
 	name := ""
@@ -51,29 +51,34 @@ func run() error {
 	if !available[name] {
 		return fmt.Errorf("未找到指定串口")
 	}
-	fmt.Println("\n确认后将中断启动并按备份修复差异。需重建 UBI 时会单独确认。")
-	if choice("确认使用 "+name+"，输入 RESTORE > ") != "RESTORE" {
-		return fmt.Errorf("取消")
+	fmt.Println("\n关闭 MobaXterm 的串口会话，确认 " + name + " 空闲。")
+	fmt.Println("已在空白 ECNT>：TEST 只传输校验，ECNT 传输并启动恢复。")
+	fmt.Println("关机待上电：COLD 串口启动，DIRECT 等待正常二级，TFTP 备用网络启动。")
+	start, ok := parseStart(choice("输入当前状态，回车取消 > "))
+	if !ok {
+		return fmt.Errorf("已取消")
+	}
+	if start != "TEST" && choice("确认按所选模式恢复，可能写入闪存。输入 RESTORE > ") != "RESTORE" {
+		return fmt.Errorf("已取消")
 	}
 	p, e := open(name)
 	if e != nil {
-		return e
+		return fmt.Errorf("%s 打开失败，请关闭占用它的 MobaXterm 或旧救援程序，确认 COM 号。%w", name, e)
 	}
 	defer syscall.CloseHandle(p.h)
 	s := &session{link: p}
-	fmt.Println("现在正常上电，不按 Reset。等待二级启动，已接万兆 LAN（非 WAN） 可先保持原口。")
-	viaRAM := false
-	if e = s.holdFor(50 * time.Second); e != nil {
-		fmt.Println("未能确认二级。先确认没有任何写入作业。原厂 AXON 路径需直连千兆 LAN，电脑加设 192.168.1.10/24。")
-		if choice("确认已停机、改接完成，输入 RAM 后按提示上电 > ") != "RAM" {
-			return e
-		}
-		s.buf = ""
-		if e = s.ram(slot); e != nil {
-			return e
-		}
-		viaRAM = true
+	switch start {
+	case "TFTP":
+		e = s.ram(slot)
+	case "DIRECT":
+		fmt.Println("现在正常上电，等待二级启动。")
+		e = s.holdFor(90 * time.Second)
+	default:
+		e = s.serialBoot(slot, start != "COLD", start == "TEST")
 	}
-	r := recovery{s: s, slot: slot, fw: image, config: b, confirm: choice, post: postImage, viaRAM: viaRAM}
+	if e != nil || start == "TEST" {
+		return e
+	}
+	r := recovery{s: s, slot: slot, fw: image, config: b, confirm: choice, post: postImage, viaRAM: start != "DIRECT"}
 	return r.run(mode == "1")
 }
