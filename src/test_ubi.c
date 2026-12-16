@@ -2,6 +2,25 @@
 /* Link the real OpenWrt transport. Deliberately never call media_lock. */
 #include "ab_ubi.c"
 #include <assert.h>
+#include <sys/mman.h>
+
+static void test_tail(void)
+{
+	int fd=memfd_create("env-test",MFD_CLOEXEC);
+	assert(fd>=0);
+	unsigned char buf[4096];
+	memset(buf,0xff,sizeof(buf));
+	for (int i=0;i<1142784/4096;i++)
+		assert(write(fd,buf,sizeof(buf))==sizeof(buf));
+	assert(lseek(fd,0,SEEK_SET)==0);
+	assert(pwrite(fd,"x",1,ENV_BYTES-1)==1);
+	assert(erased_tail(fd) && lseek(fd,0,SEEK_CUR)==0);
+	assert(pwrite(fd,"x",1,ENV_BYTES)==1 && !erased_tail(fd));
+	assert(pwrite(fd,buf,1,ENV_BYTES)==1);
+	assert(pwrite(fd,"x",1,1142783)==1 && !erased_tail(fd));
+	assert(!ftruncate(fd,1142783) && !erased_tail(fd));
+	close(fd);
+}
 
 int main(void)
 {
@@ -31,6 +50,10 @@ int main(void)
 	v.type=UBI_DYNAMIC_VOLUME;
 	v.rsvd_lebs=1;
 	v.rsvd_bytes=v.data_bytes=126976;
+	assert(!geometry(PRIMARY,&v,ENV_BYTES,true));
+	v.rsvd_lebs=9;
+	v.rsvd_bytes=v.data_bytes=1142784;
+	test_tail();
 	assert(geometry(PRIMARY,&v,ENV_BYTES,false));
 	assert(geometry(SECONDARY,&v,ENV_BYTES,true));
 	assert(!geometry(PRIMARY,&v,ENV_BYTES-1,true));

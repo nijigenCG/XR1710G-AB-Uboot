@@ -12,6 +12,8 @@
 #include <sys/sysmacros.h>
 #include <libubi.h>
 
+enum { ENV_LEBS=9, ENV_VOLUME_BYTES=ENV_LEBS*126976 };
+
 static libubi_t ubi;
 static int lockfd=-1;
 
@@ -65,10 +67,27 @@ static bool geometry(enum volume id, const struct ubi_vol_info *v,
 	    v->leb_size!=126976 || v->rsvd_bytes<(long long)bytes) return false;
 	if (id==PRIMARY || id==SECONDARY)
 		return bytes==ENV_BYTES && v->type==UBI_DYNAMIC_VOLUME &&
-		       v->rsvd_lebs==1 && v->data_bytes==v->rsvd_bytes;
+		       v->rsvd_lebs==ENV_LEBS && v->rsvd_bytes==ENV_VOLUME_BYTES &&
+		       v->data_bytes==ENV_VOLUME_BYTES;
 	return (id==FIT_A || id==FIT_B) && bytes>=4096 && bytes<=64u*1024*1024 &&
 	       v->type==UBI_STATIC_VOLUME && v->rsvd_lebs==529 &&
 	       (writing || v->data_bytes==(long long)bytes);
+}
+
+/* UBI_IOCVOLUP replaces the whole volume, even for a 16 KiB record.
+ * Reject any unexpected trailing data without changing the file offset. */
+static bool erased_tail(int fd)
+{
+	unsigned char buf[8192];
+	for (off_t pos=ENV_BYTES; pos<ENV_VOLUME_BYTES;) {
+		ssize_t n=pread(fd,buf,sizeof(buf),pos);
+		if (n<0 && errno==EINTR) continue;
+		if (n<=0) return false;
+		for (ssize_t i=0;i<n;i++)
+			if (buf[i]!=0xff) return false;
+		pos+=n;
+	}
+	return true;
 }
 
 static int volume_fd(enum volume id, size_t bytes, bool writing)
@@ -88,7 +107,8 @@ static int volume_fd(enum volume id, size_t bytes, bool writing)
 	    ubi_get_vol_info1(ubi,0,v.vol_id,&again) ||
 	    again.vol_id!=v.vol_id || again.major!=v.major || again.minor!=v.minor ||
 	    strcmp(again.name,names[id]) || !geometry(id,&again,bytes,writing) ||
-	    !attribute("/sys/class/ubi/ubi0_%d/upd_marker",v.vol_id,"0\n")) {
+	    !attribute("/sys/class/ubi/ubi0_%d/upd_marker",v.vol_id,"0\n") ||
+	    ((id==PRIMARY || id==SECONDARY) && !erased_tail(fd))) {
 		close(fd);
 		return -1;
 	}
