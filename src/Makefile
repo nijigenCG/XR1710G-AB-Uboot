@@ -72,7 +72,7 @@ boot-test:
 serial-test:
 	python3 -B "$(SRC)test_serial.py"
 
-u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch $(SRC)qdma-rx.patch $(SRC)http-last-header.patch
+u-boot.img.lab: $(if $(filter 1,$(RC3)),$(SRC)rc3.h $(SRC)rc3.patch $(DSD_SHA_FILE)) $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch $(SRC)qdma-rx.patch $(SRC)http-last-header.patch
 	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
 	mkdir upstream
 	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
@@ -81,6 +81,18 @@ u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)10g.patch"
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)qdma-rx.patch"
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)http-last-header.patch"
+ifeq ($(RC3),1)
+	grep -Eq '^[0-9a-f]{64}$$' "$(DSD_SHA_FILE)"
+	patch -d upstream -p1 --fuzz=0 < "$(SRC)rc3.patch"
+	cp "$(SRC)rc3.h" upstream/net/lwip/
+	printf '#define RC3_DSD "%s"\n' "$$(cat "$(DSD_SHA_FILE)")" > upstream/net/lwip/rc3-private.h
+	$(MAKE) -C upstream xr1710g_defconfig
+	grep -qx CONFIG_ENV_IS_NOWHERE=y upstream/.config
+	grep -qx CONFIG_BOOTDELAY=-1 upstream/.config
+	! grep -qx CONFIG_ENV_IS_IN_UBI=y upstream/.config
+	$(MAKE) -C upstream -j5
+	grep -w do_xrguard upstream/u-boot.sym
+else
 	echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile
 	$(MAKE) -C upstream xr1710g_defconfig
 	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
@@ -88,6 +100,7 @@ u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.
 	grep -qx '# CONFIG_ENV_UBI_VOLUME_CREATE is not set' upstream/.config
 	$(MAKE) -C upstream -j5
 	grep -w do_xrboot upstream/u-boot.sym
+endif
 	test "$$(stat -c %s upstream/u-boot.img)" -le 1048576
 	cp upstream/u-boot.img $@
 
@@ -157,3 +170,9 @@ ubi-test: store-test
 	./ab-test/check-ubi
 	$(TARGET_CC) -static -std=c11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_store.c) -L"$(TARGET)/usr/lib" -lcrypto -lz -pthread -o ab-test/check-musl
 	cd ab-test && ./check-musl
+
+.PHONY: rc3-test
+rc3-test:
+	sed '/^#include /d' "$(SRC)rc3.h" > guard.h
+	$(CC) -I. -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter "$(SRC)test_rc3.c" -lcrypto -o rc3-test.bin
+	./rc3-test.bin "$(F)" "$(SLOT)"

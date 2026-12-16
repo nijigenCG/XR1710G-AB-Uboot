@@ -148,6 +148,9 @@ func (r *recovery) run(full bool) error {
 	if e := r.ensure(false); e != nil {
 		return e
 	}
+	return r.finishLinux()
+}
+func (r *recovery) finishLinux() error {
 	if e := r.s.send("bootm 0x81800000#config-1\r"); e != nil {
 		return e
 	}

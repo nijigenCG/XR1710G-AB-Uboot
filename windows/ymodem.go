@@ -97,7 +97,7 @@ func (s *session) packet(p string, canRetry bool) error {
 	return fmt.Errorf("连续重传失败")
 }
 func (s *session) ymodem(b []byte) error {
-	if len(b) != slotSize || sum(b) != slotSHA {
+	if (len(b) != slotSize || sum(b) != slotSHA) && !validRescue(b) {
 		return fmt.Errorf("仅允许发送本机已核验二级引导")
 	}
 	if e := s.ask("loady 0x81800000 115200", "(?i)ready for binary [(]ymodem[)] download to 0x81800000 at 115200 bps[.]*[ \t]*\\r*\\n", 15*time.Second); e != nil {
@@ -159,7 +159,7 @@ func (s *session) ymodem(b []byte) error {
 	if e = s.checkRAM(b); e != nil {
 		return e
 	}
-	fmt.Println("已核对原版二级引导，908722 字节，CRC32 b29093bc。")
+	fmt.Printf("串口传输和 CRC32 校验通过，共 %d 字节。\n", len(b))
 	return nil
 }
 func (s *session) serialBoot(slot []byte, attached, verifyOnly bool) error {
@@ -186,6 +186,9 @@ func (s *session) serialBoot(slot []byte, attached, verifyOnly bool) error {
 	fmt.Println("原厂环境核对通过，正在通过 YMODEM 传入 RAM。请勿操作其它串口程序。")
 	if e := s.ymodem(slot); e != nil {
 		return e
+	}
+	if validRescue(slot) {
+		return s.launchRescue()
 	}
 	if verifyOnly {
 		fmt.Println("演练通过，已停在 ECNT>。未执行 bootm 或刷写。")

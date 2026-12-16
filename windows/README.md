@@ -1,4 +1,25 @@
-# XR1710G Windows 救援助手 1.0 RC2
+# XR1710G Windows 救援助手 1.0 RC3
+
+请先读 [RC3 现场说明](RC3.md)。以下 RC2 章节仅记录历史兼容流程，不适用于新构建。RC3 专用程序不自动从旧版读取错误切换到清空 UBI 的流程。
+
+## RC3 私有构建
+
+在全新 Linux ARM64 工作目录，沿用根目录指定的固定 U-Boot 源码、工具链和原机 SLOT。DSD_SHA_FILE 是已核验的本机 2 MiB DSD 备份的单行小写 SHA-256，仅存放在私有目录。以下 SRC 指向本仓库 src。两次构建使用不同空目录。不要在同一构建目录混用不同引导目标。
+
+~~~sh
+make -f "$SRC/Makefile" RC3=1 DSD_SHA_FILE="$DSD_SHA_FILE" UB_TAR="$UB_TAR" SLOT="$SLOT" LOCALVERSION=-xr-rescue-rc3 xr10g-ram.fit.lab test-10g test-qdma parser-test
+make -f "$SRC/Makefile" rc3-test F="$F" SLOT="$SLOT"
+~~~
+
+将 xr10g-ram.fit.lab 以 xr-rescue-rc3.fit 为名加入下文所列的三个私有 assets 文件。只在独立私有目录复制本仓库 windows 的 Go 源码和 go.mod，勿把资产放进 Git 工作区。沿用下文构建变量，在测试和构建前给 flags 追加以下值。专项测试正则增加 TestPrivateRC3，输出名改为 XR1710G-Rescue-1.0-RC3.exe。
+
+~~~sh
+flags="$flags -X main.rescueSHA=$(hash < "$DIR/xr-rescue-rc3.fit")"
+~~~
+
+专用 RAM 固件禁用持久环境加载和自动启动。应用先核对本机 MAC 和 xrguard，再临时选择单次写入目标。引导侧在擦除前重新核对 DSD、物理分区和上传文件摘要。二级写完先返回 RAM 控制台供回读，整机重建后才重启。只保留原版二级和单槽 Linux 为写入目标。私有 RAM 引导本身没有分区前缀，禁止刷写。
+
+# RC2 历史记录
 
 仅供这台单槽 UBI 2.0 设备的所有者在现场使用。未通过真实 Windows 串口和板上写入验证。EXE 包含私密配置，不要上传。无 BootROM、原厂 Bootloader 或原厂环境修复功能。仅保留整机恢复和二级引导恢复两个入口，直接回车只校验本地包。
 

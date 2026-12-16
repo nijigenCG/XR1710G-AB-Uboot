@@ -96,8 +96,9 @@ type link interface {
 }
 type session struct {
 	link
-	buf      string
-	layoutOK bool
+	buf        string
+	layoutOK   bool
+	privateRAM bool
 }
 
 func (s *session) wait(pattern string, d time.Duration) error {

@@ -1,0 +1,81 @@
+--- a/net/lwip/httpd_recovery.c
++++ b/net/lwip/httpd_recovery.c
+@@ -2873,0 +2874,2 @@
++#include "rc3.h"
++
+@@ -2901,0 +2904,6 @@
++	}
++
++	if (!rc3_allow(&target, image, image_size)) {
++		recovery_release_target(&target);
++		prog_phase = -1;
++		return -EPERM;
+@@ -3015,2 +3023,2 @@
+-		if (current_target == TARGET_FIRMWARE)
+-			xr1710g_sync_factory_part(target.ubi_part);
++		if (xr1710g_sync_factory_part("ubi"))
++			return -EIO;
+@@ -3132 +3140,2 @@
+-	rc = recovery_dhcp_server_init(&dhcp, netif);
++	memset(&dhcp, 0, sizeof(dhcp));
++	rc = -ENOSYS;
+@@ -3134 +3143 @@
+-		printf("Failed to start recovery DHCP server: %d\n", rc);
++		puts("RC3 isolated static network\n");
+@@ -3165,0 +3175,4 @@
++			if (!rc && current_target == TARGET_UBOOT) {
++				puts("XR3 SLOT WRITTEN\n");
++				break;
++			}
+--- a/board/airoha/an7581/an7581_rfb.c
++++ b/board/airoha/an7581/an7581_rfb.c
+@@ -654,4 +653,0 @@
+-	char boot_ubi[64];
+-	const char *ubi_part;
+-	ulong recovery_addr;
+-
+@@ -659,29 +655,2 @@
+-	ubi_part = xr1710g_detect_ubi_part();
+-	snprintf(boot_ubi, sizeof(boot_ubi),
+-		 "ubi part %s && run boot_production", ubi_part);
+-	env_set("boot_ubi", boot_ubi);
+-
+-	if (!xr1710g_recovery_button_pressed())
+-		return 0;
+-
+-	printf("Recovery button detected, starting web recovery...\n");
+-	env_set("ipaddr", "192.168.255.1");
+-	env_set("netmask", "255.255.255.0");
+-	env_set("gatewayip", "0.0.0.0");
+-
+-	/*
+-	 * Keep the recovery upload buffer well away from the low-memory
+-	 * boot/load addresses. Large HTTP uploads are staged fully in RAM
+-	 * before flashing.
+-	 */
+-	recovery_addr = gd->ram_base + 0x10000000UL;
+-	if ((recovery_addr < gd->ram_base) ||
+-	    (recovery_addr >= gd->ram_base + gd->ram_size))
+-		recovery_addr = CONFIG_SYS_LOAD_ADDR;
+-	env_set_hex("recovery_addr", recovery_addr);
+-
+-	if (IS_ENABLED(CONFIG_HTTPD_RECOVERY))
+-		run_http_recovery();
+-	else
+-		printf("HTTP recovery is not enabled.\n");
+-
++	env_set("bootcmd", "echo RC3 RAM only");
++	env_set("recovery_addr", "0x90000000");
+--- a/configs/xr1710g_defconfig
++++ b/configs/xr1710g_defconfig
+@@ -16 +16 @@
+-CONFIG_BOOTDELAY=3
++CONFIG_BOOTDELAY=-1
+@@ -48,5 +48,2 @@
+-CONFIG_ENV_IS_IN_UBI=y
+-CONFIG_ENV_REDUNDANT=y
+-CONFIG_ENV_UBI_PART="ubi"
+-CONFIG_ENV_UBI_VOLUME="ubootenv"
+-CONFIG_ENV_UBI_VOLUME_REDUND="ubootenv2"
++# CONFIG_ENV_IS_IN_UBI is not set
++CONFIG_ENV_IS_NOWHERE=y

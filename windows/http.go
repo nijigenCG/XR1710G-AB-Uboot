@@ -121,7 +121,10 @@ func postImage(s *session, slot bool, b []byte, viaRAM bool) error {
 		if strings.Contains(s.buf, ok) {
 			received = true
 		}
-		if i := strings.Index(s.buf, "Flashing complete. Rebooting in "); received && i >= 0 {
+		if s.privateRAM && slot && received && strings.Contains(s.buf, "XR3 SLOT WRITTEN") {
+			return s.wait(prompt, 30*time.Second)
+		}
+		if i := strings.Index(s.buf, "Flashing complete. Rebooting in "); received && i >= 0 && !(s.privateRAM && slot) {
 			s.buf = s.buf[i+len("Flashing complete. Rebooting in "):]
 			return nil
 		}
