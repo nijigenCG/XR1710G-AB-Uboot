@@ -23,6 +23,12 @@ class Serial(unittest.TestCase):
                                      b"XR1710G R0 | RAM diagnostics\nKernel panic - not syncing"),
                          ["factory-version", "linux-board", "ram-diagnostic", "kernel-panic"])
 
+    def test_lab_stages(self):
+        self.assertEqual(xr.classify(b"U-Boot 2026.07-xr-ab-t5 (lab)\nU-Boot>\n"
+                                     b"XR1710G R1 | RAM diagnostics\n"
+                                     b"XR1710G M1 | RAM maintenance\n"),
+                         ["trial-secondary", "ram-diagnostic", "ram-maintenance"])
+
     def test_receive_only(self):
         master, slave = pty.openpty()
         fd = os.open(os.ttyname(slave), os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)

@@ -17,7 +17,9 @@ def classify(data):
     stages = []
     for raw in data.splitlines():
         line = raw.strip()
-        if line.startswith(b"U-Boot "):
+        if line.startswith(b"U-Boot 2026.07-xr-ab-t5 "):
+            stages.append("trial-secondary")
+        elif line.startswith(b"U-Boot "):
             if re.match(rb"U-Boot 2026\.07-00760-gab7fd65100f1( |$)", line):
                 stages.append("community-version")
             elif re.match(rb"U-Boot 2014\.04-rc1( |$)", line) and b"AXON" in line:
@@ -26,8 +28,10 @@ def classify(data):
                 stages.append("unknown-version")
         elif line == b"U-Boot>" and stages and stages[-1] == "community-version":
             stages.append("secondary-prompt")
-        elif line.startswith(b"XR1710G R0 | RAM diagnostics"):
+        elif line.startswith((b"XR1710G R0 | RAM diagnostics", b"XR1710G R1 | RAM diagnostics")):
             stages.append("ram-diagnostic")
+        elif line == b"XR1710G M1 | RAM maintenance":
+            stages.append("ram-maintenance")
         elif b"Machine model: Gemtek XR1710G" in line:
             stages.append("linux-board")
         elif b"Kernel panic - not syncing" in line:

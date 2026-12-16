@@ -260,3 +260,51 @@ t5-bundle: t5-check
 	mkdir readback
 	tar -xf ab-t5.tar.lab -C readback
 	cd readback && cmp test.pem ../bundle/test.pem && $(OPENSSL) pkeyutl -verify -rawin -pubin -inkey test.pem -in SHA256SUMS -sigfile SHA256SUMS.sig && sha256sum -c SHA256SUMS && ../check-t5 test.pem
+
+# Offline only. Use a new private directory with a verified archive and fixture.
+.PHONY: prepare-data
+prepare-data:
+	test ! -e data_a && test ! -e data_b && test ! -e compact
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DXR_CONFIG_TEST -DXR_PREPARE_DATA "$(SRC)ab_config.c" "$(SRC)test_config.c" -o prepare-upper
+	for slot in data_a data_b; do \
+	  mkdir "$$slot"; cd "$$slot"; ln -s ../fixture fixture; ../prepare-upper; unlink fixture; \
+	  env -u SOURCE_DATE_EPOCH fakeroot -- sh -ec 'tar xzpf ../old/upper.tar.gz upper/etc/uci-defaults; for f in ../root/etc/uci-defaults/*; do test -c "upper/etc/uci-defaults/$${f##*/}"; done; mkfs.ubifs -U -m 2048 -e 126976 -c 793 -x none -r . -o "../$$1.ubifs"' sh "$$slot"; cd ..; \
+	done
+	mkdir compact
+	cd compact && env -u SOURCE_DATE_EPOCH fakeroot -- sh -ec 'tar xzpf ../old/upper.tar.gz; mkdir work; ln -s 2 .fs_state; mkfs.ubifs -U -m 2048 -e 126976 -c 256 -x none -r . -o ../compact.ubifs'
+
+# Private self-contained RAM maintenance FIT. No automatic UBI attach or write.
+.PHONY: maintenance
+maintenance:
+	python3 -B "$(SRC)test_migration.py"
+	test ! -e payload && mkdir payload
+	cp lab/fit lab/fit_a lab/fit_b compact.ubifs data_a.ubifs data_b.ubifs payload/
+	cd payload && sha256sum fit fit_a fit_b *.ubifs > SHA256SUMS
+	dumpimage -T flat_dt -p 0 -o kernel-1 lab/fit
+	dumpimage -T flat_dt -p 2 -o m1.dtb lab/fit
+	cp "$(SRC)maintenance.init" rescue.init
+	sed '/^dir \/www /,$$d' "$(SRC)rescue.cpio.list" > m1.list
+	echo 'dir /payload 0700 0 0' >> m1.list
+	for file in payload/*; do echo "file /$$file $$file 0600 0 0"; done >> m1.list
+	for app in mknod umount dd head sed tar; do echo "slink /bin/$$app busybox 0777 0 0"; done >> m1.list
+	for app in ubiattach ubidetach ubinfo ubimkvol ubirmvol ubirename ubiupdatevol; do echo "file /bin/$$app root/usr/sbin/$$app 0700 0 0"; done >> m1.list
+	"$(L)/usr/gen_init_cpio" -t $(SOURCE_DATE_EPOCH) -o m1.cpio m1.list
+	spi=/soc/spi@1fa10000; parts=$$spi/nand@0/partitions; \
+	  fdtput -t s m1.dtb $$spi status okay; \
+	  for part in $$(fdtget -l m1.dtb $$parts); do \
+	    if test "$$part" = partition@700000; then \
+	      test "$$(fdtget -tx m1.dtb $$parts/$$part reg)" = "700000 1b700000"; \
+	      fdtput -d m1.dtb $$parts/$$part compatible; \
+	      fdtput -t s m1.dtb $$parts/$$part label xr-maint; \
+	    else fdtput m1.dtb $$parts/$$part read-only; fi; \
+	  done
+	fdtput -t s m1.dtb /soc/ethernet@1fb50000 status disabled
+	$(ITS) -D XR1710G-M1-PRIVATE -i m1.cpio -d m1.dtb -o m1.its
+	sed -i '/type = "ramdisk";/a\			compression = "none";' m1.its
+	mkimage -f m1.its m1.fit.lab
+	test "$$(stat -c %s m1.fit.lab)" -lt 67108864
+	for i in 0 1 2; do dumpimage -T flat_dt -p $$i -o part-$$i m1.fit.lab; done
+	cmp part-0 kernel-1 && cmp part-1 m1.cpio && cmp part-2 m1.dtb
+	gzip -dc part-0 > Image
+	(sleep 12; echo "pmemsave 0x40000000 0x10000000 m1.dump"; echo quit) | timeout 32 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 256M -nodefaults -nographic -nic none -monitor stdio -kernel Image -initrd part-1 -append "console=ttyS0,115200 earlycon rdinit=/init" > m1.log 2>&1
+	LC_ALL=C strings m1.dump | grep -Fx XR-M1-VERIFIED

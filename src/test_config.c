@@ -21,10 +21,15 @@ int main(void)
 	assert(access("upper/etc/uci-defaults",F_OK));
 	assert(access("upper/etc/crontabs",F_OK));
 	assert(access("upper/etc/fw_env.config",F_OK));
+#ifdef XR_PREPARE_DATA
+	assert(!mkdir("work",0700));
+	assert(!symlink("2",".fs_state"));
+#else
 	assert(!unlink("upper/etc/config/wireless"));
 	assert(!symlink("/dev/null","upper/etc/config/wireless"));
 	assert(ab_config(src,to,false));
+#endif
 	close(src);
 	close(to);
-	puts("PASS 21 selected files, byte readback, no overwrite, exclusions and symlink rejection");
+	puts("PASS 21 selected files, byte readback, no overwrite and exclusions");
 }

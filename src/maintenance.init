@@ -1,0 +1,24 @@
+#!/bin/sh
+# Separate from R1. No attach, mounts of production filesystems, or writes.
+export PATH=/bin
+mount -t proc proc /proc || exit 1
+mount -t sysfs sysfs /sys || exit 1
+echo 'XR1710G M1 | RAM maintenance'
+cd /payload || exit 1
+if sha256sum -c SHA256SUMS; then
+    printf '<5>XR-M1-%s\n' VERIFIED >/dev/kmsg
+else
+    echo 'STOP: payload mismatch'
+    while :; do sleep 60; done
+fi
+# With CONFIG_DEVTMPFS=n, only make control and UBI nodes on the RAM root.
+# Re-entering the shell refreshes these nodes after manual inventory changes.
+while :; do
+    for s in /sys/class/misc/ubi_ctrl /sys/class/ubi/ubi*; do
+        [ -r "$s/dev" ] || continue
+        dev=$(cat "$s/dev") || continue
+        [ -e "/dev/${s##*/}" ] || mknod -m 600 "/dev/${s##*/}" c "${dev%:*}" "${dev#*:}"
+    done
+    /bin/sh -i </dev/console >/dev/console 2>&1
+    sleep 2
+done
