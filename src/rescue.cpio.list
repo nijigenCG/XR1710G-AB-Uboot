@@ -37,3 +37,9 @@ slink /bin/readlink busybox 0777 0 0
 slink /bin/tr busybox 0777 0 0
 slink /bin/cut busybox 0777 0 0
 slink /bin/mkdir busybox 0777 0 0
+dir /www 0755 0 0
+file /bin/uhttpd root/usr/sbin/uhttpd 0755 0 0
+file /lib/libubox.so.20261103 root/lib/libubox.so.20261103 0755 0 0
+file /lib/libjson_script.so.20261103 root/lib/libjson_script.so.20261103 0755 0 0
+file /lib/libblobmsg_json.so.20261103 root/lib/libblobmsg_json.so.20261103 0755 0 0
+file /lib/libjson-c.so.5 root/usr/lib/libjson-c.so.5.5.0 0755 0 0

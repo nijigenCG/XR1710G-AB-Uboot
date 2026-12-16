@@ -3,14 +3,19 @@
 export PATH=/bin
 mount -t proc proc /proc || exit 1
 mount -t sysfs sysfs /sys || exit 1
-echo "XR1710G R0 | RAM diagnostics | no persistent writes"
-if grep -q '^mtd[0-9]' /proc/mtd 2>/dev/null || [ -e /sys/class/ubi/ubi0 ]; then
+echo "XR1710G R1 | RAM diagnostics | no persistent writes"
+printf '%s\n' '<!doctype html><meta charset="utf-8"><title>XR1710G R1</title>' \
+    '<h1>XR1710G · R1 内存救援</h1><p>系统已进入独立诊断环境。此页面仅供查看，未开放上传和刷写。</p>' \
+    '<p>请保留串口日志。不要执行恢复出厂或重新分区。</p>' >/www/index.html
+if grep -q '^mtd[0-9]' /proc/mtd 2>/dev/null || [ -e /sys/class/ubi/ubi0 ] || [ -e /sys/class/mtd/mtd0 ]; then
     echo "Unexpected flash device. Network diagnostics inhibited."
 elif [ -e /sys/class/net/lan3 ]; then
     ip link set cpu up && ip link set lan3 up &&
         ip addr add 192.168.255.1/24 dev lan3 &&
-        echo "LAN3 192.168.255.1/24 | isolated link only" ||
-        echo "LAN3 configuration failed"
+        {
+            echo "LAN3 http://192.168.255.1/ | isolated link only"
+            /bin/uhttpd -f -S -D -N 4 -h /www -p 192.168.255.1:80 &
+        } || echo "LAN3 configuration failed"
 else
     echo "LAN3 missing, inspect ip link and dmesg"
 fi

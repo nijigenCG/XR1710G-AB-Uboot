@@ -31,11 +31,39 @@ rescue.fit.lab: base.ok $(SRC)rescue.cpio.list $(SRC)rescue.init
 	test "$$(stat -c %s $@)" -le 33554432
 
 
+# T5 must be built in a fresh directory. R and both system FITs use the same Image.
+ifeq ($(T5),1)
+.PHONY: t5-kernel
+t5-kernel: base.ok
+	grep -Fxq 'CONFIG_WATCHDOG_SYSFS=y' "$(L)/.config"
+	grep -Fxq 'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y' "$(L)/.config"
+	grep -Fxq 'CONFIG_AIROHA_WATCHDOG=y' "$(L)/.config"
+	grep -aFq 'airoha_wdt.trial_arm' "$(L)/arch/arm64/boot/Image"
+	gzip -n -9 -c "$(L)/arch/arm64/boot/Image" > kernel-1
+rescue.fit.lab: t5-kernel
+system.pagesync: xr-trial t5-kernel
+endif
+
 system.pagesync: base.ok
 	cp -a root labroot
 	for p in sbin/sysupgrade sbin/firstboot sbin/factoryreset usr/sbin/fw_setenv usr/libexec/rpcd/luci.airoha_{factory,recovery}; do test -e labroot/$$p; ln -sfn /bin/false labroot/$$p; done
 	unsquashfs4 -processors 2 -no-progress -pf original.pf rootfs-1
 	LC_ALL=C sed -E '1,/^#$$/s@^(sbin/(sysupgrade|firstboot|factoryreset)|usr/sbin/fw_setenv|usr/libexec/rpcd/luci.airoha_(factory|recovery)) [RS] ([0-9]+) .*@\1 S \4 777 0 0 /bin/false@' original.pf > lab.pf
+ifeq ($(T5),1)
+	test "$$(stat -c %s xr-ab.pub)" = 32
+	$(OPENSSL) pkey -pubin -in xr-health.pub -outform DER | tail -c 32 > health.raw
+	test "$$(stat -c %s health.raw)" = 32 && ! cmp -s xr-ab.pub health.raw
+	install -m 755 xr-trial labroot/usr/sbin/xr-trial
+	install -m 755 "$(SRC)trial.init" labroot/etc/init.d/xr-trial
+	ln -s ../init.d/xr-trial labroot/etc/rc.d/S97xr-trial
+	install -m 644 xr-ab.pub xr-health.pub labroot/etc/
+	for path in usr/sbin/xr-trial etc/init.d/xr-trial etc/xr-ab.pub etc/xr-health.pub; do \
+	  printf '%s F %s %s 0 0 cat labroot/%s\n' "$$path" "$(SOURCE_DATE_EPOCH)" "$$(stat -c %a labroot/$$path)" "$$path"; \
+	done > t5.pf
+	echo "etc/rc.d/S97xr-trial S $(SOURCE_DATE_EPOCH) 777 0 0 ../init.d/xr-trial" >> t5.pf
+	cat t5.pf lab.pf > combined.pf
+	mv combined.pf lab.pf
+endif
 	env -u SOURCE_DATE_EPOCH mksquashfs4 - lab.squashfs -pf lab.pf -noappend -no-progress -processors 2 -comp xz -b 262144 -no-xattrs -mkfs-time $(SOURCE_DATE_EPOCH)
 	mv lab.squashfs system.sq
 	dd if=system.sq of=$@ bs=4096 conv=sync status=none
@@ -54,7 +82,7 @@ A.fit.lab B.fit.lab: %.fit.lab: base.ok system.pagesync
 
 .PHONY: smoke
 smoke: all
-	python3 "$(SRC)inspect_fit.py"
+	python3 "$(SRC)inspect_fit.py" $(if $(filter 1,$(T5)),--t5)
 	gzip -dc kernel-1 > Image
 	(sleep 8; echo "pmemsave 0x40000000 0x10000000 ram.dump"; echo quit) | timeout 22 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 256M -nodefaults -nographic -nic none -monitor stdio -kernel Image -initrd rescue.cpio -append "console=ttyS0,115200 earlycon ubi.block=0,fit root=/dev/fit0 rootwait" >qemu.log 2>&1
 	LC_ALL=C strings ram.dump | grep -E '^XR-RAM-PID1-READY$$|^XR-IP-OK$$|^Kernel command line: console|^Freeing initrd memory:|^Warning: unable to open an initial console|^Run /init as init process' > smoke.log
@@ -191,3 +219,44 @@ pair-lab: admit-test
 	done
 	cd lab-pair && ../ab-test/check-admit test.pem
 	tar --sort=name --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 -cf ab-t3.tar.lab -C lab-pair fit_a fit_a.sig fit_b fit_b.sig
+
+# No writable UBI transport in the trial-only executable.
+xr-trial: $(addprefix $(SRC),ab_trial.c ab_health.c ab_ubi.c ab_live.c ab_store.c ab_env.c transaction.c ab_admit.c ab_config.c)
+	$(TARGET_CC) -static -s -std=gnu11 -Os -Wall -Wextra -Werror -DXR_TRIAL_ONLY -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_live.c ab_health.c ab_ubi.c ab_trial.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o $@
+
+# Lab-only signing, including the actual T5 FITs, never the T1 fixtures.
+.PHONY: t5-check
+t5-check: smoke
+	test "$(T5)" = 1 && test -f "$(LAB_KEY)"
+	test ! -e bundle
+	mkdir bundle
+	$(OPENSSL) pkey -in "$(LAB_KEY)" -pubout -out bundle/test.pem
+	$(OPENSSL) pkey -in "$(LAB_KEY)" -pubout -outform DER | tail -c 32 | cmp - verify/etc/xr-ab.pub
+	$(OPENSSL) pkey -pubin -in verify/etc/xr-health.pub -outform DER | wc -c | grep -x 44
+	for slot in a b; do \
+	  file="$$(echo $$slot | tr ab AB).fit.lab"; \
+	  cp "$$file" "bundle/fit_$$slot"; \
+	  { printf 'gemtek,xr1710g\nab1\nxr-ab-t1\nconfig-v1\n%s\n%s\n' "$$slot" "$$(stat -c %s "$$file")"; $(OPENSSL) dgst -sha256 -binary "$$file"; } > "manifest-$$slot"; \
+	  $(OPENSSL) pkeyutl -sign -rawin -inkey "$(LAB_KEY)" -in "manifest-$$slot" -out "bundle/fit_$$slot.sig"; \
+	done
+	cp rescue.fit.lab bundle/fit
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) "$(SRC)test_admit.c" -L"$(TARGET)/usr/lib" -lcrypto -pthread -o check-t5
+	cd bundle && ../check-t5 test.pem
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_store.c) -L"$(TARGET)/usr/lib" -lcrypto -lz -pthread -o check-storage
+	./check-storage
+
+# The chainloader is the prefix-free RAM FIT only. Never include a flash image.
+.PHONY: t5-bundle
+t5-bundle: t5-check
+	test -f "$(RAM_FIT)" && test "$$(stat -c %s "$(RAM_FIT)")" -le 1040128
+	dumpimage -T flat_dt -p 2 -o t5-uboot.bin "$(RAM_FIT)"
+	grep -aFq 'U-Boot 2026.07-xr-ab-t5' t5-uboot.bin
+	grep -aFq 'airoha_wdt.trial_arm=1 watchdog.open_timeout=90' t5-uboot.bin
+	cp "$(RAM_FIT)" bundle/uboot-ram.fit.lab
+	cp "$(SRC)../checks/ab-t5.md" bundle/DO-NOT-FLASH.md
+	cd bundle && sha256sum DO-NOT-FLASH.md fit fit_a fit_a.sig fit_b fit_b.sig test.pem uboot-ram.fit.lab > SHA256SUMS
+	cd bundle && $(OPENSSL) pkeyutl -sign -rawin -inkey "$(LAB_KEY)" -in SHA256SUMS -out SHA256SUMS.sig
+	tar --sort=name --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 --mode=0644 -cf ab-t5.tar.lab -C bundle DO-NOT-FLASH.md fit fit_a fit_a.sig fit_b fit_b.sig test.pem uboot-ram.fit.lab SHA256SUMS SHA256SUMS.sig
+	mkdir readback
+	tar -xf ab-t5.tar.lab -C readback
+	cd readback && cmp test.pem ../bundle/test.pem && $(OPENSSL) pkeyutl -verify -rawin -pubin -inkey test.pem -in SHA256SUMS -sigfile SHA256SUMS.sig && sha256sum -c SHA256SUMS && ../check-t5 test.pem

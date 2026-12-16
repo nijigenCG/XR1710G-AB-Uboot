@@ -68,9 +68,17 @@ for slot in "ab":
     for k, v in [("ubi.block", "0,fit_"+slot), ("fstools_overlay_name", "data_"+slot)]:
         assert [s for s in args if s.startswith(k+"=")] == [k+"="+v]
 a, b = modes("rootfs-1"), modes("system.sq")
-assert a.keys() == b.keys() and len(a) > 100
+extra = set()
+if sys.argv[1:] == ["--t5"]:
+    extra = {"/usr/sbin/xr-trial", "/etc/init.d/xr-trial", "/etc/rc.d/S97xr-trial",
+             "/etc/xr-ab.pub", "/etc/xr-health.pub"}
+    assert b["/etc/rc.d/S97xr-trial"][1] == "../init.d/xr-trial"
+    for path in extra - {"/etc/rc.d/S97xr-trial"}:
+        assert b[path][0][1] == "0/0"
+        assert b[path][0][0] == ("-rw-r--r--" if path.endswith(".pub") else "-rwxr-xr-x")
+assert b.keys() - a.keys() == extra and a.keys() <= b.keys() and len(a)>100
 blocked = {"/sbin/sysupgrade", "/sbin/firstboot", "/sbin/factoryreset", "/usr/sbin/fw_setenv",
            "/usr/libexec/rpcd/luci.airoha_factory", "/usr/libexec/rpcd/luci.airoha_recovery"}
 assert {k for k in a if a[k] != b[k]} == blocked
 assert all(b[k][1] == "/bin/false" for k in blocked)
-print(len(a), "paths checked, only six legacy entry points replaced")
+print(len(a), "paths checked, six legacy entry points replaced; additions:", sorted(extra))

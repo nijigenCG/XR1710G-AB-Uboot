@@ -131,6 +131,10 @@ int media_read(enum volume id, void *buf, size_t bytes)
 
 int media_write(enum volume id, const void *buf, size_t bytes)
 {
+#ifdef XR_TRIAL_ONLY
+	(void)id; (void)buf; (void)bytes;
+	return -1;
+#else
 	int fd=volume_fd(id,bytes,true);
 	if (fd<0) return -1;
 	/* UBI_IOCVOLUP requires exclusive access. Never fall back to raw writes. */
@@ -143,6 +147,7 @@ int media_write(enum volume id, const void *buf, size_t bytes)
 		bytes-=n;
 	}
 	return close(fd);
+#endif
 }
 
 int media_running(char slot,const char *ticket)
@@ -162,4 +167,15 @@ int media_authorize(const struct permit *permit,const struct image *img,
 		read(fd,key,sizeof(key))==32;
 	close(fd);
 	return ok ? ab_admit(key,permit,img,src,length) : -1;
+}
+
+int media_fit_size(struct image *img)
+{
+	struct ubi_vol_info v;
+	if (!ubi || !img || (img->slot!='a' && img->slot!='b') ||
+	    ubi_get_vol_info1_nm(ubi,0,img->slot=='a'?"fit_a":"fit_b",&v) ||
+	    v.data_bytes<4096 || v.data_bytes>67108864 ||
+	    !geometry(img->slot=='a'?FIT_A:FIT_B,&v,v.data_bytes,false)) return -1;
+	img->bytes=v.data_bytes;
+	return 0;
 }

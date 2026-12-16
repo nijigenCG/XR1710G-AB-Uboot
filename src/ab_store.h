@@ -25,6 +25,7 @@ void ab_end(void);
 /* Internal transport. No user-supplied paths or arbitrary volume IDs. */
 enum volume { PRIMARY, SECONDARY, FIT_A, FIT_B };
 int media_lock(void);
+int media_fit_size(struct image *img);
 int media_running(char slot,const char *ticket);
 int media_authorize(const struct permit *permit,const struct image *img,
 		    const unsigned char *src,size_t length);

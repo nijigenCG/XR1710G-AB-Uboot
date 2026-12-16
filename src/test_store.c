@@ -2,6 +2,8 @@
 /* This test replaces only the transport. No Linux device is opened. */
 #define _GNU_SOURCE
 #include "ab_health.c"
+#define XR_TEST_RUNNER
+#include "ab_trial.c"
 #include "ab_env.h"
 #include <assert.h>
 #include <openssl/evp.h>
@@ -206,6 +208,16 @@ static void exercise(char stable, const char *file)
 	assert(ab_clear());
 	ab_end();
 	assert(!ab_begin(&s));
+	struct image bound;
+	assert(!identify(&bound,stable) && !identify(&bound,'r'));
+	assert(identify(&bound,slot) && !strcmp(bound.ticket,img.ticket) &&
+	       !memcmp(bound.sha,img.sha,32) && deny(&bound) && no_overlay_write(slot));
+	env[0].crc[0]^=1;
+	assert(!identify(&bound,slot));
+	env[0].crc[0]^=1;
+	fault=7;
+	assert(!identify(&bound,slot));
+	fault=0;
 	EVP_PKEY_CTX *ctx=EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519,NULL);
 	EVP_PKEY *key=NULL;
 	assert(ctx && EVP_PKEY_keygen_init(ctx)==1 && EVP_PKEY_keygen(ctx,&key)==1);
