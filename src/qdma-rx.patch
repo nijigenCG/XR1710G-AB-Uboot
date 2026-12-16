@@ -1,0 +1,85 @@
+--- a/drivers/net/airoha_eth.c
++++ b/drivers/net/airoha_eth.c
+@@ -617,0 +618,2 @@
++	bool rx_head_aligned;
++	bool rx_drop_chain;
+@@ -4618,0 +4621 @@
++	q->rx_head_aligned = q->rx_drop_chain = false;
+@@ -4808,11 +4810,0 @@
+-}
+-
+-static void airoha_qdma_sync_rx_head(struct airoha_qdma *qdma,
+-				     struct airoha_queue *q, int qid)
+-{
+-	u16 dma_idx;
+-
+-	dma_idx = FIELD_GET(RX_RING_DMA_IDX_MASK,
+-			    airoha_qdma_rr(qdma, REG_RX_DMA_IDX(qid)));
+-	if (dma_idx < q->ndesc)
+-		q->head = dma_idx;
+@@ -4885,0 +4878 @@
++	q->rx_head_aligned = q->rx_drop_chain = false;
+@@ -5302 +5295 @@
+-	int i, qid, ret;
++	int i, ret;
+@@ -5323 +5315,0 @@
+-	qid = 0;
+@@ -5327 +5318,0 @@
+-		struct airoha_queue *q;
+@@ -5333 +5323,0 @@
+-		q = &qdma->q_rx[qid];
+@@ -5337,8 +5326,0 @@
+-		/*
+-		 * On XR1710G the QDMA RX engine reports an initial DMA index of
+-		 * 2 as soon as RX DMA is enabled, and the first completed
+-		 * descriptors then appear starting at that slot rather than at
+-		 * descriptor 0. Track the hardware start position so the U-Boot
+-		 * RX path looks at the same descriptor the engine will fill.
+-		 */
+-		airoha_qdma_sync_rx_head(qdma, q, qid);
+@@ -5606,2 +5588,2 @@
+-	int qid;
+-	int n;
++	bool more;
++	int n, qid;
+@@ -5616,5 +5598,9 @@
+-	if (!(desc_ctrl & QDMA_DESC_DONE_MASK)) {
+-		for (n = 1; n < q->ndesc; n++) {
+-			u16 idx = (q->head + n) % q->ndesc;
+-
+-			desc = &q->desc[idx];
++	/*
++	 * XR1710G can start filling RX at descriptor 2 even though software reset
++	 * the consumer to 0. Find that initial even descriptor once, then keep
++	 * strict ring order. Runtime scanning would rediscover an already-consumed
++	 * even descriptor, which remains DONE until its odd partner is recycled.
++	 */
++	if (!(desc_ctrl & QDMA_DESC_DONE_MASK) && !q->rx_head_aligned) {
++		for (n = 2; n < q->ndesc; n += 2) {
++			desc = &q->desc[n];
+@@ -5627 +5613 @@
+-			q->head = idx;
++			q->head = n;
+@@ -5630,4 +5616,5 @@
+-
+-		if (n == q->ndesc)
+-			return -EAGAIN;
+-	}
++	}
++
++	if (!(desc_ctrl & QDMA_DESC_DONE_MASK))
++		return -EAGAIN;
++	q->rx_head_aligned = true;
+@@ -5639,0 +5627,12 @@
++	more = !!(desc_ctrl & QDMA_DESC_MORE_MASK);
++	/*
++	 * U-Boot has no scatter-gather RX API. Drain every descriptor in a
++	 * scattered frame, and reject lengths outside the mapped RX buffer.
++	 * RX bit 30 reports overflow and is not a reliable validity flag.
++	 */
++	if (q->rx_drop_chain || !length || length > AIROHA_RX_BUF_SIZE || more) {
++		q->rx_drop_chain = more;
++		airoha_qdma_recycle_rx_desc(qdma, q, qid);
++		return -EAGAIN;
++	}
++

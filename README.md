@@ -1,8 +1,10 @@
 # XR1710G 双槽 U-Boot · 离线开发版
 
-**禁止刷写。** 这是针对 Gemtek XR1710G UBI 2.0 的实验源码，尚未在板上运行。A/B 构建无迁移或部署目标。另有面向现有单槽固件的 [Windows 单文件救援助手 1.0 RC2](windows/README.md)，会在明确选择后发送命令，含二级 U-Boot RAM 救援、回读校验、配置回填与可选重启。仅在设备旁有人、有可用回退路径并完成评审后开始硬件验证。设计目标见 [DESIGN.md](DESIGN.md)，以本文为当前实现边界。
+**禁止刷写。** 这是针对 Gemtek XR1710G UBI 2.0 的实验源码，已用独立 RAM 诊断版验证万兆 LAN 传输，双槽启动尚未在板上验证。A/B 构建无迁移或部署目标。另有面向现有单槽固件的 [Windows 单文件救援助手 1.0 RC2](windows/README.md)，会在明确选择后发送命令，含二级 U-Boot RAM 救援、回读校验、配置回填与可选重启。仅在设备旁有人、有可用回退路径并完成评审后开始硬件验证。设计目标见 [DESIGN.md](DESIGN.md)，以本文为当前实现边界。
 
 ## 当前里程碑
+
+- [x] [万兆 LAN 现场结果和候选包边界](checks/lan-recovery.md)。诊断版 8 次合成传输通过，主干候选包仅离线验证。
 
 - [x] 按上游固定提交构建二级 U-Boot。原厂引导不动。为减少维护量，保留上游树，只提交板级增量和构建配方。
 - [x] 编入 xrboot 命令，默认 bootcmd 未改。去掉 board_late_init 中自动同步 factory 的调用，避免该路径在读失败或不一致时重建校准卷。这不等于 UBI 挂载绝对只读。上游手动 HTTP 恢复仍可能破坏布局。
@@ -38,7 +40,7 @@ make -f "$SRC/Makefile" S="$S" L="$L" F="$F" smoke
 
 - [上游 U-Boot 固定归档](https://codeload.github.com/naoki66/XR1710G-http-uboot/tar.gz/ab7fd65100f1f1fb14e1555dcc6a630985b4194a)，使用 xr1710g_defconfig。板级代码沿用 GPL，源码以增量形式提供。
 - [固件基线](https://github.com/nijigenCG/ImmortalWrt-for-Gemtek-brightspeed/commit/7c3da86a04e94235e20add4e896d0402e0ea7809)。原始 FIT 和上游源码归档的 SHA-256 固定在 Makefile。不同工具链可能生成不同二进制。
-- [离线检查](checks/linux.txt) 和 [本轮镜像摘要](checks/SHA256SUMS)。两轮 FIT 字节相同，干净构建与增量构建的 U-Boot 一致。上游以太网驱动有 8 个未使用函数警告。镜像只保留在本地实验目录，不制作 Release。
+- [离线检查](checks/linux.txt) 和 [初始 A/B 实验镜像摘要](checks/SHA256SUMS)。两轮 FIT 字节相同，干净构建与增量构建的 U-Boot 一致。上游以太网驱动有 8 个未使用函数警告。镜像只保留在本地实验目录，不制作 Release。
 
 ## Mac 与 Linux 只读串口工具
 

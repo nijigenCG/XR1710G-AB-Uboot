@@ -1,0 +1,6 @@
+--- a/lib/lwip/lwip/src/apps/http/httpd.c
++++ b/lib/lwip/lwip/src/apps/http/httpd.c
+@@ -1829 +1829,2 @@
+-                                            LWIP_MIN((size_t)(crlfcrlf - content_len_num),
++                                            /* The final field ends at the first CRLF of CRLFCRLF. */
++                                            LWIP_MIN((size_t)(crlfcrlf + 2 - content_len_num),

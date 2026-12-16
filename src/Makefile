@@ -72,13 +72,15 @@ boot-test:
 serial-test:
 	python3 -B "$(SRC)test_serial.py"
 
-u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
+u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch $(SRC)qdma-rx.patch $(SRC)http-last-header.patch
 	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
 	mkdir upstream
 	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
 	cp "$(SRC)xrboot.c" upstream/board/airoha/an7581/
 	patch -d upstream -p1 < "$(SRC)lab-factory.patch"
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)10g.patch"
+	patch -d upstream -p1 --fuzz=0 < "$(SRC)qdma-rx.patch"
+	patch -d upstream -p1 --fuzz=0 < "$(SRC)http-last-header.patch"
 	echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile
 	$(MAKE) -C upstream xr1710g_defconfig
 	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
@@ -107,3 +109,20 @@ test-10g: u-boot.img.lab
 	sed -n '/^#define AIROHA_RECOVERY_LINK_POLL_MS/p; /^static void airoha_gdm4_recovery_prime(struct airoha_eth \*eth)$$/,/^}/p; /^void airoha_recovery_poll_link(struct udevice \*dev)$$/,/^}/p' upstream/drivers/net/airoha_eth.c > driver_parts.h
 	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_10g.c" -o test-10g.bin
 	./test-10g.bin
+
+.PHONY: test-qdma
+test-qdma: u-boot.img.lab
+	sed -n '/^#define QDMA_DESC_.*_MASK /p; /^static int airoha_eth_recv_qdma(/,/^}/ { /desc = &q->desc\[q->head\];/,/msg1 = le32_to_cpu(desc->msg1);/ { /msg1 = le32_to_cpu(desc->msg1);/!p; }; }' upstream/drivers/net/airoha_eth.c > rx_path.h
+	$(CC) -I. -std=c11 -Wall -Wextra -Werror "$(SRC)test_qdma.c" -o test-qdma.bin
+	./test-qdma.bin
+
+.PHONY: parser-test
+parser-test: u-boot.img.lab
+	for variant in baseline fixed; do \
+	  cp upstream/lib/lwip/lwip/src/apps/http/httpd.c httpd-test.c; \
+	  flags=""; if test "$$variant" = baseline; then patch -R --fuzz=0 httpd-test.c < "$(SRC)http-last-header.patch"; flags=-DBASELINE; fi; \
+	  awk '/^lwip_strni*str\(/ {print "static char *"; fn=1} fn {print} /^}/ {fn=0}' upstream/lib/lwip/lwip/src/core/def.c > http_parser.h; \
+	  echo 'static err_t' >> http_parser.h; sed -n '/^http_post_request(/,/^}/p' httpd-test.c >> http_parser.h; \
+	  $(CC) -I. -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-variable $$flags "$(SRC)test_http.c" -o parser-test.bin; \
+	  ./parser-test.bin; \
+	done
