@@ -100,6 +100,14 @@ func (s *session) ymodem(b []byte) error {
 	if len(b) != slotSize || sum(b) != slotSHA {
 		return fmt.Errorf("仅允许发送本机已核验二级引导")
 	}
+	if e := s.sendYmodem(b, slotFile); e != nil {
+		return e
+	}
+	fmt.Println("已核对原版二级引导，908722 字节，CRC32 b29093bc。")
+	return nil
+}
+
+func (s *session) sendYmodem(b []byte, filename string) error {
 	if e := s.ask("loady 0x81800000 115200", "(?i)ready for binary [(]ymodem[)] download to 0x81800000 at 115200 bps[.]*[ \t]*\\r*\\n", 15*time.Second); e != nil {
 		return fmt.Errorf("未确认 loady 地址、波特率及启动提示：%w", e)
 	}
@@ -107,7 +115,7 @@ func (s *session) ymodem(b []byte) error {
 	if e != nil || c != crcRequest {
 		return fmt.Errorf("未收到 YMODEM CRC 请求")
 	}
-	h := fmt.Sprintf("%s\x00%d 0 0\x00", slotFile, len(b))
+	h := fmt.Sprintf("%s\x00%d 0 0\x00", filename, len(b))
 	if e = s.packet(frame(0, []byte(h), true), false); e != nil {
 		return fmt.Errorf("文件头：%w", e)
 	}
@@ -156,11 +164,7 @@ func (s *session) ymodem(b []byte) error {
 	if e = s.wait("(?i)## Total Size[ ]*=[ ]*0x[0-9a-f]+[ ]*=[ ]*("+fmt.Sprint(len(b))+"|"+fmt.Sprint((len(b)+1023)/1024*1024)+") Bytes", 15*time.Second); e != nil {
 		return fmt.Errorf("未确认接收长度，不启动")
 	}
-	if e = s.checkRAM(b); e != nil {
-		return e
-	}
-	fmt.Println("已核对原版二级引导，908722 字节，CRC32 b29093bc。")
-	return nil
+	return s.checkRAM(b)
 }
 func (s *session) serialBoot(slot []byte, attached, verifyOnly bool) error {
 	if attached {
@@ -177,13 +181,9 @@ func (s *session) serialBoot(slot []byte, attached, verifyOnly bool) error {
 			return e
 		}
 	}
-	if e := s.ask("help loady", "(?i)loady - load binary file over serial line [(]ymodem mode[)]", short); e != nil {
-		return fmt.Errorf("未确认原厂 loady 命令")
-	}
-	if e := s.wait(factoryPrompt, short); e != nil {
+	if e := s.confirmLoady(); e != nil {
 		return e
 	}
-	fmt.Println("原厂环境核对通过，正在通过 YMODEM 传入 RAM。请勿操作其它串口程序。")
 	if e := s.ymodem(slot); e != nil {
 		return e
 	}
@@ -210,4 +210,15 @@ func parseStart(raw string) (string, bool) {
 		return v, true
 	}
 	return "", false
+}
+
+func (s *session) confirmLoady() error {
+	if e := s.ask("help loady", "(?i)loady - load binary file over serial line [(]ymodem mode[)]", short); e != nil {
+		return fmt.Errorf("未确认原厂 loady 命令")
+	}
+	if e := s.wait(factoryPrompt, short); e != nil {
+		return e
+	}
+	fmt.Println("原厂环境核对通过，正在通过 YMODEM 传入 RAM。请勿操作其它串口程序。")
+	return nil
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"hash/crc32"
 	"os"
 	"strings"
 	"testing"
@@ -29,7 +31,14 @@ func TestSerialSlot(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, test := range []string{"TEST", "ECNT", "badCRC", "wrongBoard", "cancel"} {
+	testTransfer(t, b, false)
+}
+func testTransfer(t *testing.T, b []byte, lab bool) {
+	cases := []string{"TEST", "badCRC", "wrongBoard", "cancel"}
+	if !lab {
+		cases = append(cases, "ECNT")
+	}
+	for _, test := range cases {
 		m := &mock{}
 		for _, line := range []string{"ver=" + factoryVer, "vendor=ecnt", "board=an7581_evb", "bootcmd=flash read 0x602100 0x0FDF00 $loadaddr; bootm", "loadaddr=0x81800000"} {
 			if test == "wrongBoard" && strings.HasPrefix(line, "board=") {
@@ -48,15 +57,20 @@ func TestSerialSlot(t *testing.T) {
 			}
 			m.in = append(m.in, "\x06")
 		}
-		crc := "b29093bc"
+		crc := fmt.Sprintf("%08x", crc32.ChecksumIEEE(b))
 		if test == "badCRC" {
 			crc = "00000000"
 		}
-		m.in = append(m.in, "\x15\x06C", "\x06\r\n## Total Size = 0x000dddb2 = 908722 Bytes\r\nECNT> ", "CRC32 for 81800000 ... 818dddb1 ==> "+crc+"\r\nECNT> ")
+		m.in = append(m.in, "\x15\x06C", fmt.Sprintf("\x06\r\n## Total Size = 0x%08x = %d Bytes\r\nECNT> ", len(b), len(b)), fmt.Sprintf("CRC32 for 81800000 ... %08x ==> %s\r\nECNT> ", 0x81800000+len(b)-1, crc))
 		deviceMAC = "02:00:00:00:00:01"
 		m.in = append(m.in, "U-Boot 2026.07-00760-gab7fd65100f1 (lab)\r\nHit any key to stop autoboot: 2", "\r\nU-Boot> ", "ethaddr="+deviceMAC+"\r\nU-Boot> ")
 		s := session{link: m}
-		e = s.serialBoot(b, true, test == "TEST")
+		var e error
+		if lab {
+			e = s.netLab(b)
+		} else {
+			e = s.serialBoot(b, true, test == "TEST")
+		}
 		if (e == nil) != (test == "TEST" || test == "ECNT") {
 			t.Fatalf("%s: %v", test, e)
 		}
@@ -90,4 +104,20 @@ func TestSerialSlot(t *testing.T) {
 			t.Fatal("data mismatch")
 		}
 	}
+}
+
+func TestNetLab(t *testing.T) {
+	s := session{}
+	if s.netLab(make([]byte, 888674)) == nil {
+		t.Fatal("accepted unknown FIT")
+	}
+	path := os.Getenv("XR_NETLAB_TEST")
+	if path == "" {
+		t.Skip("requires lab FIT")
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	testTransfer(t, b, true)
 }

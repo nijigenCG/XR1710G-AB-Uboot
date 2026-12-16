@@ -1,0 +1,95 @@
+--- a/drivers/net/airoha_eth.c
++++ b/drivers/net/airoha_eth.c
+@@ -1949,0 +1950,6 @@
++static bool xr_wan_test(const char *port, const char *mode)
++{
++	return port && (!strcmp(port, "wan") || !strcmp(port, "2")) &&
++	       mode && !strcmp(mode, "2");
++}
++
+@@ -5298,0 +5305,25 @@
++void xr_net_snapshot(struct udevice *dev, const char *phase);
++
++/* Read live counters before teardown clears forwarding and software state. */
++void xr_net_snapshot(struct udevice *dev, const char *phase)
++{
++	struct airoha_eth *eth = dev_get_priv(dev);
++
++	printf("XR %s WAN0=%u GDM2 fwd=%08x txch=%08x rxch=%08x "
++	       "rx=%u drop=%u tx=%u txdrop=%u\n", phase,
++	       (unsigned)FIELD_GET(WAN0_MASK, airoha_fe_rr(eth, REG_FE_WAN_PORT)),
++	       airoha_fe_rr(eth, REG_GDM_FWD_CFG(2)),
++	       airoha_fe_rr(eth, REG_GDM_TXCHN_EN(2)),
++	       airoha_fe_rr(eth, REG_GDM_RXCHN_EN(2)),
++	       airoha_fe_rr(eth, REG_FE_GDM_RX_OK_PKT_CNT_L(2)),
++	       airoha_fe_rr(eth, REG_FE_GDM_RX_ETH_DROP_CNT(2)),
++	       airoha_fe_rr(eth, REG_FE_GDM_TX_OK_PKT_CNT_L(2)),
++	       airoha_fe_rr(eth, REG_FE_GDM_TX_ETH_DROP_CNT(2)));
++	printf("XR %s dma0=%08x rxvalid=%u sport=%x len=%u ctrl=%08x "
++	       "txport=%u ok=%u/%u ret=%d\n", phase,
++	       airoha_qdma_rr(&eth->qdma[0], REG_RX_DMA_IDX(0)),
++	       eth->last_rx_valid, eth->last_rx_sport, eth->last_rx_len,
++	       eth->last_rx_ctrl, eth->last_tx_fport, eth->tx_ok,
++	       eth->tx_attempts, eth->last_tx_ret);
++}
++
+@@ -5321,0 +5353,5 @@
++	/* Only vary WAN0. Keep the GDM2 loopback experiment separate. */
++	if (xr_wan_test(env_get("recovery_port"), env_get("xr_wan0")) &&
++	    !airoha_gdm4_loopback_enabled(eth))
++		airoha_fe_rmw(eth, REG_FE_WAN_PORT, WAN0_MASK,
++			      FIELD_PREP(WAN0_MASK, FE_PSE_PORT_GDM2));
+--- a/net/lwip/httpd_recovery.c
++++ b/net/lwip/httpd_recovery.c
+@@ -56,0 +57,2 @@
++void xr_net_snapshot(struct udevice *dev, const char *phase);
++#define XR_NET_LAB 1
+@@ -2609,0 +2612,5 @@
++
++    if (XR_NET_LAB) {
++        static const char msg[] = "XR1710G RAM NET LAB GET ONLY\n";
++        return recovery_open_custom_response(file, "text/plain", msg, sizeof(msg) - 1);
++    }
+@@ -2698,0 +2706,2 @@
++    if (XR_NET_LAB)
++        return ERR_ARG;
+@@ -3070 +3079,2 @@
+-	struct recovery_dhcp_server dhcp;
++	struct recovery_dhcp_server dhcp = {0};
++	ulong started;
+@@ -3132,5 +3142,10 @@
+-	rc = recovery_dhcp_server_init(&dhcp, netif);
+-	if (rc)
+-		printf("Failed to start recovery DHCP server: %d\n", rc);
+-	else
+-		net_lwip_set_recovery_dhcp_hook(recovery_dhcp_recv, &dhcp);
++	if (XR_NET_LAB) {
++		printf("XR RAM lab: DHCP and uploads disabled, 90s window\n");
++		xr_net_snapshot(udev, "start");
++	} else {
++		rc = recovery_dhcp_server_init(&dhcp, netif);
++		if (rc)
++			printf("Failed to start recovery DHCP server: %d\n", rc);
++		else
++			net_lwip_set_recovery_dhcp_hook(recovery_dhcp_recv, &dhcp);
++	}
+@@ -3147 +3162,2 @@
+-	while (1) {
++	started = get_timer(0);
++	while (get_timer(started) < 90000) {
+@@ -3162 +3178 @@
+-		if (flash_request) {
++		if (!XR_NET_LAB && flash_request) {
+@@ -3176 +3192 @@
+-		if (reboot_request)
++		if (!XR_NET_LAB && reboot_request)
+@@ -3180,0 +3197 @@
++	xr_net_snapshot(udev, "end");
+--- a/board/airoha/an7581/an7581_rfb.c
++++ b/board/airoha/an7581/an7581_rfb.c
+@@ -663,0 +664,5 @@
++	/* RAM lab: wait at the console instead of starting production. */
++	env_set("bootdelay", "-1");
++	env_set("bootcmd", "echo XR RAM lab");
++	env_set("xr_wan0", NULL);
++	env_set("recovery_port", "wan");

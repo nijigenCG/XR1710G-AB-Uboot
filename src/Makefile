@@ -72,25 +72,28 @@ boot-test:
 serial-test:
 	python3 -B "$(SRC)test_serial.py"
 
-u-boot.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
+wan.img.lab: $(SRC)wan-lab.patch
+u-boot.img.lab wan.img.lab: $(SRC)xrboot.c $(SRC)lab-factory.patch $(SRC)Makefile $(SRC)10g.patch
 	echo "$(UB_SHA)  $(UB_TAR)" | sha256sum -c -
 	mkdir upstream
 	tar xzf "$(UB_TAR)" -C upstream --strip-components=1
 	cp "$(SRC)xrboot.c" upstream/board/airoha/an7581/
 	patch -d upstream -p1 < "$(SRC)lab-factory.patch"
 	patch -d upstream -p1 --fuzz=0 < "$(SRC)10g.patch"
-	echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile
+	@if test "$@" = wan.img.lab; then patch -d upstream -p1 --fuzz=0 < "$(SRC)wan-lab.patch"; else echo 'obj-y += xrboot.o' >> upstream/board/airoha/an7581/Makefile; fi
 	$(MAKE) -C upstream xr1710g_defconfig
 	grep -qx CONFIG_ENV_REDUNDANT=y upstream/.config
 	grep -qx CONFIG_ENV_IS_IN_UBI=y upstream/.config
 	grep -qx '# CONFIG_ENV_UBI_VOLUME_CREATE is not set' upstream/.config
 	$(MAKE) -C upstream -j5
-	grep -w do_xrboot upstream/u-boot.sym
+	grep -w $(if $(filter wan.img.lab,$@),xr_net_snapshot,do_xrboot) upstream/u-boot.sym
 	test "$$(stat -c %s upstream/u-boot.img)" -le 1048576
 	cp upstream/u-boot.img $@
 
 # RAM test only. Reuse the verified XR1710G control DT and shim, no slot prefix.
 xr10g-ram.fit.lab: u-boot.img.lab
+xrwan-ram.fit.lab: wan.img.lab
+xr10g-ram.fit.lab xrwan-ram.fit.lab:
 	echo "44e8911c55d3e8f2a8be1befb8a8d892047780ab46850057949a661ec2e45953  $(SLOT)" | sha256sum -c -
 	tail -c +8449 "$(SLOT)" > original.fit
 	dumpimage -T flat_dt -p 0 -o control.dtb original.fit

@@ -1,3 +1,5 @@
+//go:build !netlab
+
 package main
 
 import (
