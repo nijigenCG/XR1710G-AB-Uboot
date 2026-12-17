@@ -37,3 +37,9 @@ T5 在实机通过 TFTP 将 M2 装入 0x90000000，使用 console=ttyS0,115200 e
 ## A 槽第二次试启动
 
 卷号约束已在实机确认，ubiblock0_6 映射到 /dev/fit0，data_a 挂载成功。procd 仍停在 ubus。原构建的 upper 和 upper/etc 都是 0700，原机为 0755。QEMU 同版内核挂载 OverlayFS，切换到 UID/GID 81 后执行实际 A 槽 ubusd -h，得到 EACCES。仅修正根目录后无法访问 /etc/passwd，退出 127。两目录均为 0755 后可读 passwd，ubusd -h 退出 1。构建及校验显式限定这两个目录为 0755，21 项配置文件仍为 0600。实机只修改离线 data_a 的两个目录，回读权限与配置摘要通过。旧 M2、旧 data_b 不可直接部署。尚待修复后实机启动验证。
+
+## 双槽手动启动与 R1 现场检查
+
+修正 upper、upper/etc 后，两槽经原版二级手动启动成功。A 为 ubiblock0_6 和 ubi0_7，B 为 ubiblock0_8 和 ubi0_9。两槽的配置摘要匹配，三频 ENABLED，lan2 10000 Mbps，LuCI 登录页和 SSH 可达。尚未验证无人值守回滚。
+
+R1 通过 r_stage 手工启动，/proc/mtd 无分区，UBI 未附加。原版误用 OpenWrt 改名后的 cpu。实机为 lan3@eth0，手工启动 eth0 和 lan3 后 uhttpd 可运行。候选改为按 lan3 的 iflink 匹配 eth0 或 cpu 的 ifindex，未匹配则不开网络。离线覆盖两种名字和不匹配，QEMU 验证 PID 1。接口 UP 或进程存在均不能代替外部 HTTP 验证。

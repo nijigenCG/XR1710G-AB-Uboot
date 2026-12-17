@@ -10,7 +10,16 @@ printf '%s\n' '<!doctype html><meta charset="utf-8"><title>XR1710G R1</title>' \
 if grep -q '^mtd[0-9]' /proc/mtd 2>/dev/null || [ -e /sys/class/ubi/ubi0 ] || [ -e /sys/class/mtd/mtd0 ]; then
     echo "Unexpected flash device. Network diagnostics inhibited."
 elif [ -e /sys/class/net/lan3 ]; then
-    ip link set cpu up && ip link set lan3 up &&
+    # DSA exposes its conduit via iflink even without OpenWrt preinit.
+    conduit=
+    parent=$(cat /sys/class/net/lan3/iflink)
+    for dev in eth0 cpu; do
+        [ -r "/sys/class/net/$dev/ifindex" ] || continue
+        [ -n "$parent" ] && [ "$(cat "/sys/class/net/$dev/ifindex")" = "$parent" ] || continue
+        conduit=$dev
+        break
+    done
+    [ -n "$conduit" ] && ip link set "$conduit" up && ip link set lan3 up &&
         ip addr add 192.168.255.1/24 dev lan3 &&
         {
             echo "LAN3 http://192.168.255.1/ | isolated link only"
