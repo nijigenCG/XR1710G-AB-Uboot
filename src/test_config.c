@@ -9,6 +9,7 @@
 
 int main(void)
 {
+	umask(0077);
 	int src=open("fixture/etc",O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
 	assert(src>=0 && !mkdir("upper",0700));
 	int to=open("upper",O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
@@ -21,10 +22,16 @@ int main(void)
 	assert(access("upper/etc/uci-defaults",F_OK));
 	assert(access("upper/etc/crontabs",F_OK));
 	assert(access("upper/etc/fw_env.config",F_OK));
+	struct stat st;
+	assert(!fstat(to,&st) && (st.st_mode&07777)==0755);
+	assert(!stat("upper/etc",&st) && (st.st_mode&07777)==0755);
+	assert(!stat("upper/etc/shadow",&st) && (st.st_mode&07777)==0600);
 #ifdef XR_PREPARE_DATA
 	assert(!mkdir("work",0700));
 	assert(!symlink("2",".fs_state"));
 #else
+	assert(!fchmod(to,0700) && ab_config(src,to,false));
+	assert(!fchmod(to,0755) && !ab_config(src,to,false));
 	assert(!unlink("upper/etc/config/wireless"));
 	assert(!symlink("/dev/null","upper/etc/config/wireless"));
 	assert(ab_config(src,to,false));

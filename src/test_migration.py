@@ -56,6 +56,8 @@ def inspect(blob, limit):
             ino = names[ino, part]
         return ino, inos[ino]
 
+    for path in ("upper", "upper/etc"):
+        assert u32(lookup(path)[1], 104) == stat.S_IFDIR | 0o755
     marker = lookup(".fs_state")[1]
     assert stat.S_ISLNK(u32(marker, 104)) and marker[160:] == b"2"
     assert stat.S_ISDIR(u32(lookup("work")[1], 104))

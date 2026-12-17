@@ -33,3 +33,7 @@ T5 在实机通过 TFTP 将 M2 装入 0x90000000，使用 console=ttyS0,115200 e
 旧版 A 的内核和设备树验证通过，但内核同时创建 ubiblock0_0 和 ubiblock0_6，最终将原 fit 的 ubiblock0_0 映射为 /dev/fit0。可写层挂载 data_a。串口最后显示 procd ubus，尚不能断言停机仅由根盘错配引起。重新启动默认 fit 后已核对原配置及三频。旧版 A/B 和内置旧版槽镜像的 M2 不可用于下一次部署。
 
 本机 Linux 6.18.60 的 drivers/mtd/ubi/vmt.c 中 find_volume_fwnode 按实际卷名长度比较，fit 会匹配 fit_a 和 fit_b。drivers/mtd/ubi/block.c 自动为 fit 创建块设备。用内核原生 volid 属性限定 A=6、B=8，同时保留 volname。仅适用于这个固定布局，部署前必须核对实际卷号。检查构建产物和升级准入时同时验证两项。重新生成了测试夹具，旧夹具不适用。测试覆盖将 volid 改回 0 后重新计算散列仍被拒绝。修正版尚未实机验收，必须核对 /dev/fit0 来自预期的 ubiblock0_6 或 ubiblock0_8，并检查独立可写层及服务。
+
+## A 槽第二次试启动
+
+卷号约束已在实机确认，ubiblock0_6 映射到 /dev/fit0，data_a 挂载成功。procd 仍停在 ubus。原构建的 upper 和 upper/etc 都是 0700，原机为 0755。QEMU 同版内核挂载 OverlayFS，切换到 UID/GID 81 后执行实际 A 槽 ubusd -h，得到 EACCES。仅修正根目录后无法访问 /etc/passwd，退出 127。两目录均为 0755 后可读 passwd，ubusd -h 退出 1。构建及校验显式限定这两个目录为 0755，21 项配置文件仍为 0600。实机只修改离线 data_a 的两个目录，回读权限与配置摘要通过。旧 M2、旧 data_b 不可直接部署。尚待修复后实机启动验证。

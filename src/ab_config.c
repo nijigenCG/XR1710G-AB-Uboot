@@ -94,7 +94,11 @@ int ab_config(int etc,int upper,bool create)
 	if (create && (!empty(upper) || mkdirat(upper,"etc",0755))) return -1;
 	int dest=openat(upper,"etc",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
 	if (dest<0) return -1;
-	int rc=group(etc,dest,"config",uci,create) ||
+	/* These become / and /etc. A private build umask must not block ubusd. */
+	int rc=(create && (fchmod(upper,0755) || fchmod(dest,0755))) ||
+	       fstat(dest,&a) || fstat(upper,&b) ||
+	       (a.st_mode&07777)!=0755 || (b.st_mode&07777)!=0755 ||
+	       group(etc,dest,"config",uci,create) ||
 	       group(etc,dest,"dropbear",keys,create) ||
 	       group(etc,dest,"radius",radius,create) ||
 	       file_at(etc,dest,"shadow",create) || file_at(etc,dest,"hosts",create) ||
