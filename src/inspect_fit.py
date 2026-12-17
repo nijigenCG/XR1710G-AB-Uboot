@@ -71,13 +71,27 @@ for slot in "ab":
         assert [s for s in args if s.startswith(k+"=")] == [k+"="+v]
 a, b = modes("rootfs-1"), modes("system.sq")
 extra = set()
-if sys.argv[1:] == ["--t5"]:
+if sys.argv[1:] in (["--t5"], ["--prod"]):
     extra = {"/usr/sbin/xr-trial", "/etc/init.d/xr-trial", "/etc/rc.d/S97xr-trial",
              "/etc/xr-ab.pub", "/etc/xr-health.pub"}
+    if sys.argv[1:] == ["--prod"]:
+        extra |= {
+            "/usr/sbin/xr-ab",
+            "/usr/libexec/rpcd/luci.xr_ab",
+            "/usr/share/luci/menu.d/luci-app-xr-ab.json",
+            "/usr/share/rpcd/acl.d/luci-app-xr-ab.json",
+            "/www/luci-static/resources/view/xr_ab",
+            "/www/luci-static/resources/view/xr_ab/upgrade.js",
+        }
     assert b["/etc/rc.d/S97xr-trial"][1] == "../init.d/xr-trial"
     for path in extra - {"/etc/rc.d/S97xr-trial"}:
         assert b[path][0][1] == "0/0"
-        assert b[path][0][0] == ("-rw-r--r--" if path.endswith(".pub") else "-rwxr-xr-x")
+        if path == "/www/luci-static/resources/view/xr_ab":
+            assert b[path][0][0] == "drwxr-xr-x"
+        elif path.endswith((".pub", ".json", ".js")):
+            assert b[path][0][0] == "-rw-r--r--"
+        else:
+            assert b[path][0][0] == "-rwxr-xr-x"
 assert b.keys() - a.keys() == extra and a.keys() <= b.keys() and len(a)>100
 blocked = {"/sbin/sysupgrade", "/sbin/firstboot", "/sbin/factoryreset", "/usr/sbin/fw_setenv",
            "/usr/libexec/rpcd/luci.airoha_factory", "/usr/libexec/rpcd/luci.airoha_recovery"}

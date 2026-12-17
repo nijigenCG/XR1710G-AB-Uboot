@@ -1,0 +1,35 @@
+#!/bin/sh
+# Standalone R1 Web Rescue PID 1. Isolated LAN3 (192.168.255.1:80), no DHCP, no Wi-Fi/NPU.
+# MTD0..3 (bootloader/uenv/dsd/chainloader) are strictly read-only in DT; UBI is attached on demand.
+export PATH=/bin
+mount -t proc proc /proc || exit 1
+mount -t sysfs sysfs /sys || exit 1
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mount -t tmpfs tmpfs /tmp -o size=256M 2>/dev/null || true
+echo "XR1710G R1 | Web Rescue | isolated LAN3 192.168.255.1"
+
+if [ -e /sys/class/net/lan3 ]; then
+	conduit=
+	parent=$(cat /sys/class/net/lan3/iflink 2>/dev/null)
+	for dev in eth0 cpu; do
+		[ -r "/sys/class/net/$dev/ifindex" ] || continue
+		[ -n "$parent" ] && [ "$(cat "/sys/class/net/$dev/ifindex")" = "$parent" ] || continue
+		conduit=$dev
+		break
+	done
+	[ -n "$conduit" ] && ip link set "$conduit" up && ip link set lan3 up &&
+		ip addr add 192.168.255.1/24 dev lan3 &&
+		{
+			echo "LAN3 http://192.168.255.1/ | isolated rescue web"
+			/bin/uhttpd -f -S -D -N 4 -t 120 -T 60 -x /cgi-bin -h /www -p 192.168.255.1:80 </dev/null >/dev/null 2>&1 &
+		} || echo "LAN3 configuration failed"
+else
+	echo "LAN3 missing (non-board or QEMU), starting loopback check only"
+fi
+
+ip link show lo >/dev/null && printf "<5>XR-IP-%s\n" OK >/dev/kmsg
+printf '<5>XR-R1-WEB-%s\n' "READY" >/dev/kmsg
+while :; do
+	/bin/sh -i </dev/console >/dev/console 2>&1
+	sleep 2
+done

@@ -1,0 +1,13 @@
+{
+	"admin/system/xr_ab": {
+		"title": "A/B Dual-Slot Upgrade",
+		"order": 65,
+		"action": {
+			"type": "view",
+			"path": "xr_ab/upgrade"
+		},
+		"depends": {
+			"acl": [ "luci-app-xr-ab" ]
+		}
+	}
+}

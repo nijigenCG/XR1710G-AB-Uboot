@@ -1,0 +1,90 @@
+#!/bin/sh
+# Native rpcd plugin for XR1710G A/B dual-slot manager.
+# Strictly delegates to /rom/usr/sbin/xr-ab with validated arguments.
+
+XR="/rom/usr/sbin/xr-ab"
+BUNDLE="/tmp/xr-ab-upload.tar"
+
+json_get_str() {
+	local input="$1" key="$2"
+	printf '%s' "$input" | sed -nE "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"([^\"]*)\".*/\1/p" | head -n 1
+}
+
+json_get_num() {
+	local input="$1" key="$2"
+	printf '%s' "$input" | sed -nE "s/.*\"${key}\"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p" | head -n 1
+}
+
+case "$1" in
+	list)
+		cat <<'EOF'
+{
+  "status": {},
+  "verify": {},
+  "stage": { "mode": "string", "keep_config": 1 },
+  "switch": { "mode": "string" },
+  "confirm": {},
+  "rollback": {},
+  "clear": {},
+  "reboot": {},
+  "cleanup": {}
+}
+EOF
+		;;
+	call)
+		case "$2" in
+			status)
+				exec "$XR" status
+				;;
+			verify)
+				exec "$XR" verify "$BUNDLE"
+				;;
+			stage)
+				read -r input
+				mode="$(json_get_str "$input" mode)"
+				keep="$(json_get_num "$input" keep_config)"
+				case "$mode" in
+					auto|trial|witness) ;;
+					"") mode="auto" ;;
+					*) printf '{"ok":false,"error":"invalid mode"}\n'; exit 0 ;;
+				esac
+				case "$keep" in
+					0|1) ;;
+					*) keep="1" ;;
+				esac
+				out="$("$XR" stage "$BUNDLE" --mode "$mode" --keep-config "$keep")"
+				rm -f "$BUNDLE"
+				printf '%s\n' "$out"
+				;;
+			switch)
+				read -r input
+				mode="$(json_get_str "$input" mode)"
+				case "$mode" in
+					auto|trial|witness) ;;
+					"") mode="auto" ;;
+					*) printf '{"ok":false,"error":"invalid mode"}\n'; exit 0 ;;
+				esac
+				exec "$XR" switch --mode "$mode"
+				;;
+			confirm)
+				exec "$XR" confirm
+				;;
+			rollback)
+				exec "$XR" rollback
+				;;
+			clear)
+				exec "$XR" clear
+				;;
+			reboot)
+				exec "$XR" reboot
+				;;
+			cleanup)
+				rm -f "$BUNDLE"
+				printf '{"ok":true,"action":"cleanup"}\n'
+				;;
+			*)
+				printf '{"ok":false,"error":"unknown method"}\n'
+				;;
+		esac
+		;;
+esac

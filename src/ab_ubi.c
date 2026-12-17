@@ -138,6 +138,7 @@ int media_write(enum volume id, const void *buf, size_t bytes)
 #ifdef XR_PROMOTE
 	if ((id!=PRIMARY && id!=SECONDARY) || bytes!=ENV_BYTES) return -1;
 #endif
+	if (lockfd<0) return -1;
 	int fd=volume_fd(id,bytes,true);
 	if (fd<0) return -1;
 	/* UBI_IOCVOLUP requires exclusive access. Never fall back to raw writes. */
@@ -182,3 +183,94 @@ int media_fit_size(struct image *img)
 	img->bytes=v.data_bytes;
 	return 0;
 }
+
+#ifdef XR_AB_CLI
+int media_open_ro(void)
+{
+	if (ubi || lockfd>=0) return -1;
+	if (!(ubi=libubi_open()) || !board()) {
+		media_unlock();
+		return -1;
+	}
+	return 0;
+}
+
+int media_reset_data_vol(char slot)
+{
+	if (!ubi || lockfd<0 || (slot!='a' && slot!='b')) return -1;
+	const char *name=slot=='a'?"data_a":"data_b";
+	int want_id=slot=='a'?7:9;
+	struct ubi_vol_info v, again;
+	struct stat st;
+	char path[64];
+	if (!board() || ubi_get_vol_info1_nm(ubi,0,name,&v) ||
+	    v.dev_num || v.vol_id!=want_id || v.corrupted || v.alignment!=1 ||
+	    v.leb_size!=126976 || v.type!=UBI_DYNAMIC_VOLUME || v.rsvd_lebs!=793)
+		return -1;
+	snprintf(path,sizeof(path),"/dev/ubi0_%d",v.vol_id);
+	int fd=open(path,O_RDWR|O_NOFOLLOW|O_CLOEXEC);
+	if (fd<0) return -1;
+	if (fstat(fd,&st) || !S_ISCHR(st.st_mode) ||
+	    st.st_rdev!=makedev(v.major,v.minor) ||
+	    ubi_get_vol_info1(ubi,0,v.vol_id,&again) ||
+	    again.vol_id!=v.vol_id || strcmp(again.name,name) ||
+	    ubi_update_start(ubi,fd,0)) {
+		close(fd);
+		return -1;
+	}
+	return close(fd);
+}
+
+int media_data_vol_ok(char slot)
+{
+	if (!ubi || (slot!='a' && slot!='b')) return -1;
+	const char *name=slot=='a'?"data_a":"data_b";
+	int want_id=slot=='a'?7:9;
+	struct ubi_vol_info v;
+	if (!board() || ubi_get_vol_info1_nm(ubi,0,name,&v) ||
+	    v.dev_num || v.vol_id!=want_id || v.corrupted || v.alignment!=1 ||
+	    v.leb_size!=126976 || v.type!=UBI_DYNAMIC_VOLUME || v.rsvd_lebs!=793 ||
+	    !attribute("/sys/class/ubi/ubi0_%d/upd_marker",v.vol_id,"0\n"))
+		return -1;
+	return 0;
+}
+
+int media_fit_info(char slot, long long *bytes, bool *corrupted, bool *updating)
+{
+	if (!ubi || (slot!='a' && slot!='b')) return -1;
+	const char *name=slot=='a'?"fit_a":"fit_b";
+	int want_id=slot=='a'?6:8;
+	struct ubi_vol_info v;
+	if (!board() || ubi_get_vol_info1_nm(ubi,0,name,&v) ||
+	    v.dev_num || v.vol_id!=want_id) return -1;
+	if (bytes) *bytes=v.data_bytes;
+	if (corrupted) *corrupted=v.corrupted!=0;
+	if (updating) *updating=!attribute("/sys/class/ubi/ubi0_%d/upd_marker",v.vol_id,"0\n");
+	return 0;
+}
+
+int media_read_fit_head(char slot, unsigned char buf[4096])
+{
+	if (!ubi || (slot!='a' && slot!='b')) return -1;
+	const char *name=slot=='a'?"fit_a":"fit_b";
+	int want_id=slot=='a'?6:8;
+	struct ubi_vol_info v;
+	char path[64];
+	if (!board() || ubi_get_vol_info1_nm(ubi,0,name,&v) ||
+	    v.dev_num || v.vol_id!=want_id || v.corrupted || v.data_bytes<4096)
+		return -1;
+	snprintf(path,sizeof(path),"/dev/ubi0_%d",v.vol_id);
+	int fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+	if (fd<0) return -1;
+	size_t left=4096;
+	unsigned char *p=buf;
+	while (left) {
+		ssize_t n=read(fd,p,left);
+		if (n<0 && errno==EINTR) continue;
+		if (n<=0) { close(fd); return -1; }
+		p+=n;
+		left-=(size_t)n;
+	}
+	return close(fd);
+}
+#endif

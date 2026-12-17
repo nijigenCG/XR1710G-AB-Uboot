@@ -1,0 +1,19 @@
+{
+	"luci-app-xr-ab": {
+		"description": "Grant access to XR1710G A/B dual-slot status, verified upgrade, confirmation and rollback",
+		"read": {
+			"ubus": {
+				"luci.xr_ab": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.xr_ab": [ "verify", "stage", "switch", "confirm", "rollback", "clear", "reboot", "cleanup" ]
+			},
+			"file": {
+				"/tmp/xr-ab-upload.tar": [ "write" ]
+			},
+			"cgi-io": [ "upload" ]
+		}
+	}
+}

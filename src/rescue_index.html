@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XR1710G · R1 网页救援恢复</title>
+<style>
+body{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;max-width:760px;margin:24px auto;padding:0 16px;background:#0f172a;color:#e2e8f0;line-height:1.55}
+h1{font-size:20px;margin:0 0 8px}
+.card{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:16px;margin:14px 0}
+.muted{color:#94a3b8;font-size:13px}
+pre{background:#020617;padding:10px;border-radius:6px;overflow:auto;font-size:12px;color:#38bdf8}
+button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-size:13px;cursor:pointer;margin:4px 6px 4px 0}
+button.warn{background:#d97706}
+button.ok{background:#16a34a}
+button:disabled{opacity:.5;cursor:not-allowed}
+select,input[type=file]{background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:6px 10px;margin:6px 6px 6px 0}
+#log{min-height:48px}
+</style>
+</head>
+<body>
+<h1>XR1710G · R1 独立网页救援系统</h1>
+<p class="muted">隔离千兆维护口（LAN3 · 192.168.255.1），仅允许修复 UBI 系统槽与启动环境。Bootloader、DSD、校准区均处于内核只读保护。</p>
+
+<div class="card">
+  <strong>当前闪存与双槽状态</strong>
+  <pre id="st">加载中...</pre>
+  <button onclick="refresh()">刷新状态</button>
+  <button class="ok" onclick="bootSlot('a')">修复引导并启动槽 A</button>
+  <button class="ok" onclick="bootSlot('b')">修复引导并启动槽 B</button>
+  <button class="warn" onclick="doReboot()">立即重启</button>
+</div>
+
+<div class="card">
+  <strong>上传已签名双槽包 (.tar) 修复指定系统槽</strong>
+  <p class="muted">将严格验证内置 Ed25519 公钥签名、FIT/DTB 槽位绑定及回读 SHA-256，校验通过后才写入闪存。</p>
+  <div>
+    <label>目标槽位：
+      <select id="slot"><option value="a">槽 A (fit_a)</option><option value="b">槽 B (fit_b)</option></select>
+    </label>
+    <input type="file" id="file" accept=".tar">
+    <button id="upbtn" onclick="uploadFlash()">上传校验并写入</button>
+  </div>
+  <pre id="log">等待操作...</pre>
+</div>
+
+<script>
+function log(s){document.getElementById('log').textContent=typeof s==='string'?s:JSON.stringify(s,null,2);}
+async function api(q,opts){
+  const r=await fetch('/cgi-bin/rescue?'+q,opts||{});
+  return r.json();
+}
+async function refresh(){
+  try{
+    const d=await api('action=status');
+    document.getElementById('st').textContent=JSON.stringify(d,null,2);
+  }catch(e){document.getElementById('st').textContent='读取失败: '+e;}
+}
+async function bootSlot(s){
+  if(!confirm('确认校验槽 '+s.toUpperCase()+' 并将双份引导环境设为启动槽 '+s.toUpperCase()+'？'))return;
+  log('正在校验 fit_'+s+' 并写入双份引导环境...');
+  const d=await api('action=boot&slot='+s);
+  log(d);
+  refresh();
+}
+async function uploadFlash(){
+  const f=document.getElementById('file').files[0];
+  const s=document.getElementById('slot').value;
+  if(!f){alert('请先选择 .tar 双槽升级包');return;}
+  if(!confirm('确认上传 '+f.name+' ('+f.size+' B) 校验并修复槽 '+s.toUpperCase()+'？'))return;
+  const btn=document.getElementById('upbtn');
+  btn.disabled=true;
+  log('正在上传并执行 Ed25519 签名、FIT 校验、UBI 写入与回读，请勿断电...');
+  try{
+    const d=await api('action=flash&slot='+s,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
+    log(d);
+    refresh();
+  }catch(e){log('失败: '+e);}
+  btn.disabled=false;
+}
+async function doReboot(){
+  if(!confirm('确认立即重启设备？'))return;
+  log(await api('action=reboot'));
+}
+refresh();
+</script>
+</body>
+</html>

@@ -4,6 +4,8 @@
 
 ## 当前里程碑
 
+- [x] [生产级双槽免串口升级、LuCI 界面与 R1 Web 救援实机验收](checks/ab-prod.md)。已完成 `xr-ab` CLI、60 秒本机自主健康转正、LuCI `luci.xr_ab` 一键升级界面及 `fit-r1-web` 独立 Web 救援镜像，并在 XR1710G 实机完成 `A → B`、`B → A`（经 `luci.xr_ab` RPC）、`switch --mode trial → rollback → clear` 与 `ubi0_5` R1 救援卷全量回读校验。
+
 - [x] [M2 万兆有线维护及签名转正候选](checks/managed.md)。仅离线验证，现场引导、迁移和回滚未执行。
 
 - [x] [T6 刷写前准备](checks/ab-t6.md)。M1 与二级过渡候选仅做离线核验，未刷写，板上验收仍待进行。

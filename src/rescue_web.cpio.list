@@ -1,0 +1,11 @@
+dir /etc 0755 0 0
+dir /www/cgi-bin 0755 0 0
+file /etc/xr-ab.pub xr-ab.pub 0644 0 0
+file /www/index.html rescue_index.html 0644 0 0
+file /www/cgi-bin/rescue rescue_cgi.sh 0755 0 0
+file /bin/xr-rescue xr-rescue 0755 0 0
+file /bin/ubiattach root/usr/sbin/ubiattach 0755 0 0
+file /bin/ubinfo root/usr/sbin/ubinfo 0755 0 0
+slink /bin/printf busybox 0777 0 0
+slink /bin/echo busybox 0777 0 0
+slink /bin/rm busybox 0777 0 0

@@ -51,7 +51,7 @@ RUNNER := xr-promote
 else
 RUNNER := xr-trial
 endif
-system.pagesync: $(RUNNER) t5-kernel
+system.pagesync: $(RUNNER) $(if $(filter 1,$(PROD)),xr-ab) t5-kernel
 endif
 
 system.pagesync: base.ok
@@ -71,6 +71,18 @@ ifeq ($(T5),1)
 	  printf '%s F %s %s 0 0 cat labroot/%s\n' "$$path" "$(SOURCE_DATE_EPOCH)" "$$(stat -c %a labroot/$$path)" "$$path"; \
 	done > t5.pf
 	echo "etc/rc.d/S97xr-trial S $(SOURCE_DATE_EPOCH) 777 0 0 ../init.d/xr-trial" >> t5.pf
+ifeq ($(PROD),1)
+	install -m 755 xr-ab labroot/usr/sbin/xr-ab
+	install -m 755 "$(SRC)luci/luci.xr_ab" labroot/usr/libexec/rpcd/luci.xr_ab
+	install -m 644 "$(SRC)luci/luci-app-xr-ab.menu.json" labroot/usr/share/luci/menu.d/luci-app-xr-ab.json
+	install -m 644 "$(SRC)luci/luci-app-xr-ab.acl.json" labroot/usr/share/rpcd/acl.d/luci-app-xr-ab.json
+	install -d -m 755 labroot/www/luci-static/resources/view/xr_ab
+	install -m 644 "$(SRC)luci/upgrade.js" labroot/www/luci-static/resources/view/xr_ab/upgrade.js
+	echo "www/luci-static/resources/view/xr_ab D $(SOURCE_DATE_EPOCH) 755 0 0" >> t5.pf
+	for path in usr/sbin/xr-ab usr/libexec/rpcd/luci.xr_ab usr/share/luci/menu.d/luci-app-xr-ab.json usr/share/rpcd/acl.d/luci-app-xr-ab.json www/luci-static/resources/view/xr_ab/upgrade.js; do \
+	  printf '%s F %s %s 0 0 cat labroot/%s\n' "$$path" "$(SOURCE_DATE_EPOCH)" "$$(stat -c %a labroot/$$path)" "$$path"; \
+	done >> t5.pf
+endif
 	cat t5.pf lab.pf > combined.pf
 	mv combined.pf lab.pf
 endif
@@ -95,7 +107,7 @@ A.fit.lab B.fit.lab: %.fit.lab: base.ok system.pagesync
 
 .PHONY: smoke
 smoke: all
-	python3 "$(SRC)inspect_fit.py" $(if $(filter 1,$(T5)),--t5)
+	python3 "$(SRC)inspect_fit.py" $(if $(filter 1,$(PROD)),--prod,$(if $(filter 1,$(T5)),--t5))
 	gzip -dc kernel-1 > Image
 	(sleep 8; echo "pmemsave 0x40000000 0x10000000 ram.dump"; echo quit) | timeout 22 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 256M -nodefaults -nographic -nic none -monitor stdio -kernel Image -initrd rescue.cpio -append "console=ttyS0,115200 earlycon ubi.block=0,fit root=/dev/fit0 rootwait" >qemu.log 2>&1
 	LC_ALL=C strings ram.dump | grep -E '^XR-RAM-PID1-READY$$|^XR-IP-OK$$|^Kernel command line: console|^Freeing initrd memory:|^Warning: unable to open an initial console|^Run /init as init process' > smoke.log
@@ -239,6 +251,25 @@ xr-trial: PROFILE=-DXR_TRIAL_ONLY
 xr-trial xr-promote: $(addprefix $(SRC),ab_trial.c ab_health.c ab_ubi.c ab_live.c ab_store.c ab_env.c transaction.c ab_admit.c ab_config.c)
 	$(TARGET_CC) -static -s -std=gnu11 -Os -Wall -Wextra -Werror $(PROFILE) -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_live.c ab_health.c ab_ubi.c ab_trial.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o $@
 
+xr-ab: $(addprefix $(SRC),ab_cli.c ab_health.c ab_ubi.c ab_live.c ab_store.c ab_env.c transaction.c ab_admit.c ab_config.c)
+	$(TARGET_CC) -static -s -std=gnu11 -Os -Wall -Wextra -Werror -DXR_AB_CLI -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_live.c ab_health.c ab_ubi.c ab_cli.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o $@
+
+.PHONY: cli-test
+cli-test:
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(CFLAGS) -I"$(DTC_LIB)" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_cli.c) -lcrypto -lz -o check-cli-host
+	./check-cli-host
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(addprefix $(SRC),transaction.c ab_env.c ab_store.c test_cli.c) -L"$(TARGET)/usr/lib" -lcrypto -lz -pthread -o check-cli-musl
+	./check-cli-musl
+
+.PHONY: ab-bundle
+ab-bundle: t5-check cli-test
+	test "$(PROD)" = 1 && test "$(PROMOTE)" = 1
+	rel=$$(sed -nE "s/^DISTRIB_RELEASE='([^']+)'/\1/p" verify/etc/openwrt_release); \
+	rev=$$(sed -nE "s/^DISTRIB_REVISION='([^']+)'/\1/p" verify/etc/openwrt_release); \
+	printf '{"board":"gemtek,xr1710g","layout":"ab1","version":"%s","revision":"%s","build":"ab-prod-v1"}\n' "$$rel" "$$rev" > bundle/manifest.json
+	tar --format=ustar --sort=name --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 --mode=0644 -cf xr1710g-ab1.tar -C bundle manifest.json fit_a fit_a.sig fit_b fit_b.sig
+	sha256sum xr1710g-ab1.tar bundle/fit_a bundle/fit_a.sig bundle/fit_b bundle/fit_b.sig bundle/manifest.json > ab-bundle.sha256
+
 # Lab-only signing, including the actual T5 FITs, never the T1 fixtures.
 .PHONY: t5-check
 t5-check: smoke
@@ -381,3 +412,70 @@ managed-test: managed
 receipt-test:
 	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" "$(SRC)test_receipt.c" -L"$(TARGET)/usr/lib" -lcrypto -pthread -o check-receipt
 	/usr/bin/python3 -B "$(SRC)test_witness.py"
+
+xr-rescue: $(addprefix $(SRC),ab_rescue.c ab_cli.c ab_admit.c ab_config.c ab_env.c)
+	$(TARGET_CC) -static -s -std=gnu11 -Os -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),ab_env.c ab_rescue.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o $@
+
+# R1 Web Rescue FIT (uses same OpenWrt XR1710G-RAM-DIAG label for U-Boot xrboot compatibility).
+# MTD0..3 (bootloader/uenv/dsd/chainloader) and reserved_bmt are strictly read-only in DT.
+rescue-web.fit.lab: t5-kernel xr-rescue $(SRC)rescue.cpio.list $(SRC)rescue_web.cpio.list $(SRC)rescue_web.init $(SRC)rescue_cgi.sh $(SRC)rescue_index.html
+	test "$$(stat -c %s xr-ab.pub)" = 32
+	cp "$(SRC)rescue_web.init" rescue_web.init
+	cp "$(SRC)rescue_cgi.sh" rescue_cgi.sh
+	cp "$(SRC)rescue_index.html" rescue_index.html
+	sed 's@ rescue\.init @ rescue_web.init @' "$(SRC)rescue.cpio.list" > rescue_web.list
+	cat "$(SRC)rescue_web.cpio.list" >> rescue_web.list
+	"$(L)/usr/gen_init_cpio" -t $(SOURCE_DATE_EPOCH) -o rescue_web.cpio rescue_web.list
+	cp fdt-1 rescue_web.dtb
+	fdtput -d rescue_web.dtb /chosen rootdisk bootargs-append
+	fdtput -t s rescue_web.dtb /chosen bootargs "console=ttyS0,115200 earlycon rdinit=/init"
+	for dev in pcie@1fc00000 pcie@1fc20000 pcie@1fc40000 npu@1e900000 ethernet@1fb50000/ethernet@2 ethernet@1fb50000/ethernet@4 switch@1fb58000/ports/port@2; do fdtput -t s rescue_web.dtb /soc/$$dev status disabled; done
+	fdtput -d rescue_web.dtb /soc/ethernet@1fb50000 airoha,npu
+	for dev in ethernet@1fb50000/ethernet@1 switch@1fb58000/ports/port@1; do fdtput -d rescue_web.dtb /soc/$$dev nvmem-cells nvmem-cell-names; done
+	spi=/soc/spi@1fa10000; parts=$$spi/nand@0/partitions; \
+	  fdtput -t s rescue_web.dtb $$spi status okay; \
+	  for part in $$(fdtget -l rescue_web.dtb $$parts); do \
+	    if test "$$part" = partition@700000; then \
+	      test "$$(fdtget -tx rescue_web.dtb $$parts/$$part reg)" = "700000 1b700000"; \
+	      fdtput -d rescue_web.dtb $$parts/$$part compatible; \
+	      fdtput -t s rescue_web.dtb $$parts/$$part label xr-rescue; \
+	    else fdtput rescue_web.dtb $$parts/$$part read-only; fi; \
+	  done
+	$(ITS) -D XR1710G-RAM-DIAG -i rescue_web.cpio -d rescue_web.dtb -o rescue_web.its
+	sed -i '/type = "ramdisk";/a\			compression = "none";' rescue_web.its
+	mkimage -f rescue_web.its $@
+	test "$$(stat -c %s $@)" -le 33554432
+
+.PHONY: rescue-web-test
+rescue-web-test: rescue-web.fit.lab
+	test "$$(fdtget rescue-web.fit.lab /configurations/config-1 description)" = "OpenWrt XR1710G-RAM-DIAG"
+	test "$$(fdtget rescue_web.dtb /soc/spi@1fa10000 status)" = "okay"
+	test "$$(fdtget rescue_web.dtb /soc/spi@1fa10000/nand@0/partitions/partition@700000 label)" = "xr-rescue"
+	! fdtget rescue_web.dtb /soc/spi@1fa10000/nand@0/partitions/partition@700000 compatible 2>/dev/null
+	for p in $$(fdtget -l rescue_web.dtb /soc/spi@1fa10000/nand@0/partitions); do \
+	  if test "$$p" != "partition@700000"; then \
+	    fdtget rescue_web.dtb /soc/spi@1fa10000/nand@0/partitions/$$p read-only >/dev/null; \
+	  fi; \
+	done
+	for dev in pcie@1fc00000 pcie@1fc20000 pcie@1fc40000 npu@1e900000 ethernet@1fb50000/ethernet@2 ethernet@1fb50000/ethernet@4; do \
+	  test "$$(fdtget rescue_web.dtb /soc/$$dev status)" = "disabled"; \
+	done
+	# QEMU loopback end-to-end test: boot kernel + rescue_web.cpio, start uhttpd on 127.0.0.1:80, verify GET /, GET /cgi-bin/rescue?action=ping, and negative POST
+	printf '%s\n' \
+	  '#include <arpa/inet.h>' '#include <stdio.h>' '#include <string.h>' '#include <sys/socket.h>' '#include <unistd.h>' \
+	  'static int req(const char *m,const char *path,const char *want,const char *tag){int fd=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(80),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};if(fd<0||connect(fd,(void*)&a,sizeof(a)))return 1;char q[256],buf[8192];int n=snprintf(q,sizeof(q),"%s %s HTTP/1.0\r\nHost: x\r\nContent-Length: 0\r\n\r\n",m,path);if(write(fd,q,n)!=n){close(fd);return 1;}size_t t=0;ssize_t r;while(t+1<sizeof(buf)&&(r=read(fd,buf+t,sizeof(buf)-1-t))>0)t+=r;buf[t]=0;close(fd);FILE *k=fopen("/dev/kmsg","w");if(strstr(buf,want)){if(k){fprintf(k,"<5>%s-OK\n",tag);fclose(k);}return 0;}if(k){for(size_t i=0;i<t&&i<220;i++)if(buf[i]<32||buf[i]>126)buf[i]=32;fprintf(k,"<5>%s-FAIL:%.220s\n",tag,buf);fclose(k);}return 1;}' \
+	  'int main(void){req("GET","/","XR1710G","XR-R1-HTTP");req("GET","/cgi-bin/rescue?action=ping","r1-web-rescue","XR-R1-CGI");req("POST","/cgi-bin/rescue?action=flash&slot=x","invalid slot","XR-R1-NEG");return 0;}' > qhttp.c
+	$(TARGET_CC) -static -Os -Wall -Wextra -Werror qhttp.c -o qhttp
+	sed 's@while :;@ip link set lo up; ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true; /bin/uhttpd -f -S -D -N 4 -t 120 -T 60 -x /cgi-bin -h /www -p 127.0.0.1:80 </dev/null >/dev/null 2>\&1 \& sleep 2; /bin/qhttp; while :;@' rescue_web.init > qweb.init
+	sed 's@ rescue_web\.init @ qweb.init @' rescue_web.list > qweb.list
+	echo "file /bin/qhttp qhttp 0755 0 0" >> qweb.list
+	"$(L)/usr/gen_init_cpio" -o qweb.cpio qweb.list
+	gzip -dc kernel-1 > Image.r1
+	(sleep 12; echo "pmemsave 0x40000000 0x10000000 r1.dump"; echo quit) | timeout 30 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 256M -nodefaults -nographic -nic none -monitor stdio -kernel Image.r1 -initrd qweb.cpio -append "console=ttyS0,115200 earlycon rdinit=/init" > r1-qemu.log 2>&1
+	LC_ALL=C strings r1.dump | grep -E '^XR-(IP|R1-WEB|R1-HTTP|R1-CGI|R1-NEG)-' | sort -u > r1-smoke.log
+	cat r1-smoke.log
+	grep -Fx XR-IP-OK r1-smoke.log
+	grep -Fx XR-R1-WEB-READY r1-smoke.log
+	grep -Fx XR-R1-HTTP-OK r1-smoke.log
+	grep -Fx XR-R1-CGI-OK r1-smoke.log
+	grep -Fx XR-R1-NEG-OK r1-smoke.log

@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #define _GNU_SOURCE
 #include "ab_health.h"
+#include <arpa/inet.h>
 #include <dirent.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <openssl/pem.h>
 #include <openssl/rand.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
+#include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 #define WDT "/sys/class/watchdog/watchdog0/"
 #define NET "/sys/class/net/"
+#define AUTO_LOCAL_OK (SPACE|BRIDGE|NPU_OK|MANAGEMENT|SSH_OK|LUCI)
 _Static_assert(sizeof(struct challenge)==109,"wire format");
 
 static uint64_t milliseconds(void)
@@ -33,12 +41,13 @@ static int line(const char *path,const char *expected)
 
 /* procd inherits /watchdog from preinit. Compare device numbers, not paths.
  * Never open the device or compete with PID 1 for keepalives. */
-static unsigned watchdog_left(void)
+static unsigned watchdog_left_mode(bool require_trial_arm)
 {
 	if (!line(WDT "identity","Airoha Watchdog\n") ||
-	    !line(WDT "state","active\n") || !line(WDT "timeout","24\n") ||
-	    !line("/sys/module/airoha_wdt/parameters/trial_arm","Y\n") ||
-	    !line("/sys/module/watchdog/parameters/open_timeout","90\n")) return 0;
+	    !line(WDT "state","active\n") || !line(WDT "timeout","24\n")) return 0;
+	if (require_trial_arm &&
+	    (!line("/sys/module/airoha_wdt/parameters/trial_arm","Y\n") ||
+	     !line("/sys/module/watchdog/parameters/open_timeout","90\n"))) return 0;
 	DIR *d=opendir("/proc/1/fd");
 	if (!d) return 0;
 	struct dirent *e;
@@ -56,6 +65,101 @@ static unsigned watchdog_left(void)
 	int ok=fscanf(f,"%u",&left)==1;
 	fclose(f);
 	return ok ? left : 0;
+}
+
+static unsigned watchdog_left(void)
+{
+	return watchdog_left_mode(true);
+}
+
+static bool tcp_listening(const char *path, unsigned want_port)
+{
+	FILE *f=fopen(path,"r");
+	if (!f) return false;
+	char buf[512];
+	bool found=false;
+	if (fgets(buf,sizeof(buf),f)) {
+		while (fgets(buf,sizeof(buf),f)) {
+			unsigned port=0, state=0;
+			char *colon=strchr(buf,':');
+			if (!colon) continue;
+			colon=strchr(colon+1,':');
+			if (!colon) continue;
+			if (sscanf(colon+1,"%X %*s %X",&port,&state)==2 &&
+			    port==want_port && state==0x0A) {
+				found=true;
+				break;
+			}
+		}
+	}
+	fclose(f);
+	return found;
+}
+
+static bool luci_http_ok(void)
+{
+	int fd=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);
+	if (fd<0) return false;
+	struct timeval tv={.tv_sec=0,.tv_usec=800000};
+	setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
+	setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof(tv));
+	struct sockaddr_in sa={.sin_family=AF_INET,.sin_port=htons(80)};
+	sa.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+	bool ok=false;
+	if (!connect(fd,(struct sockaddr *)&sa,sizeof(sa))) {
+		static const char req[]="GET /cgi-bin/luci/ HTTP/1.0\r\nHost: localhost\r\n\r\n";
+		if (send(fd,req,sizeof(req)-1,MSG_NOSIGNAL)==(ssize_t)(sizeof(req)-1)) {
+			char resp[2048];
+			size_t total=0;
+			while (total+1<sizeof(resp)) {
+				ssize_t n=recv(fd,resp+total,sizeof(resp)-1-total,0);
+				if (n<=0) break;
+				total+=(size_t)n;
+			}
+			resp[total]=0;
+			if ((!strncmp(resp,"HTTP/1.0 200",12) || !strncmp(resp,"HTTP/1.1 200",12) ||
+			     !strncmp(resp,"HTTP/1.0 403",12) || !strncmp(resp,"HTTP/1.1 403",12)) &&
+			    (strstr(resp,"luci") || strstr(resp,"sysauth")))
+				ok=true;
+		}
+	}
+	close(fd);
+	return ok;
+}
+
+static bool br_lan_ipv4_ok(void)
+{
+	int fd=socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0);
+	if (fd<0) return false;
+	struct ifreq ifr={0};
+	snprintf(ifr.ifr_name,sizeof(ifr.ifr_name),"br-lan");
+	bool ok=!ioctl(fd,SIOCGIFADDR,&ifr) &&
+		((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr.s_addr!=0;
+	close(fd);
+	return ok;
+}
+
+static unsigned local_services_ok(void)
+{
+	static const char *const wired[]={"wan","lan2","lan3","lan4"};
+	unsigned mask=0;
+	bool link_up=false;
+	for (unsigned i=0;i<4;i++) {
+		char st[96], cr[96];
+		snprintf(st,sizeof(st),NET "br-lan/brif/%s/state",wired[i]);
+		snprintf(cr,sizeof(cr),NET "%s/carrier",wired[i]);
+		if (line(st,"3\n") && line(cr,"1\n")) {
+			link_up=true;
+			break;
+		}
+	}
+	if (link_up && br_lan_ipv4_ok()) mask|=MANAGEMENT;
+	if (tcp_listening("/proc/net/tcp",22) || tcp_listening("/proc/net/tcp6",22))
+		mask|=SSH_OK;
+	if ((tcp_listening("/proc/net/tcp",80) || tcp_listening("/proc/net/tcp6",80)) &&
+	    luci_http_ok())
+		mask|=LUCI;
+	return mask;
 }
 
 static unsigned local_status(struct gate *g)
@@ -139,9 +243,14 @@ static enum result sample(struct gate *g,uint64_t now,unsigned left,unsigned loc
 	}
 	if (g->left && left>g->left && now>g->sampled) g->fed=now;
 	g->left=left>=12 && left<=24 ? left:0;
+	g->last_mask=local;
 	g->sampled=now;
-	bool ok=g->fed && now-g->fed<=8000 && local==(SPACE|BRIDGE|NPU_OK) &&
-		fresh && signed_ok(g,key,sig);
+	bool ok;
+	if (g->local_mode)
+		ok=g->fed && now-g->fed<=8000 && (local&AUTO_LOCAL_OK)==AUTO_LOCAL_OK;
+	else
+		ok=g->fed && now-g->fed<=8000 && local==(SPACE|BRIDGE|NPU_OK) &&
+		   fresh && signed_ok(g,key,sig);
 	if (!ok) g->since=0;
 	else if (!g->since) g->since=now;
 	/* observe() measures whole seconds. Never round a short window up. */
@@ -161,4 +270,31 @@ enum result health_sample(struct gate *g,const unsigned char sig[64])
 	enum result rc=sample(g,milliseconds(),left,local,key,sig);
 	EVP_PKEY_free(key);
 	return rc;
+}
+
+enum result health_sample_local(struct gate *g,bool force_confirm)
+{
+	unsigned local=local_status(g)|local_services_ok();
+	unsigned left=watchdog_left();
+	uint64_t now=milliseconds();
+	g->local_mode=true;
+	if (force_confirm && g->fed && now>=g->fed && now-g->fed<=8000 &&
+	    (local&AUTO_LOCAL_OK)==AUTO_LOCAL_OK && now>=60000 && now<180000) {
+		g->trial.trial_only=false;
+		g->since=now-60000;
+		if (!g->since) g->since=1;
+		g->trial.tracking=true;
+		g->trial.first=(uint32_t)(now/1000-60);
+	}
+	return sample(g,now,left,local,NULL,NULL);
+}
+
+unsigned health_probe_now(unsigned *wdt_left,bool require_trial_arm)
+{
+	struct gate tmp={0};
+	(void)local_status(&tmp);
+	unsigned mask=local_status(&tmp)|local_services_ok();
+	unsigned left=watchdog_left_mode(require_trial_arm);
+	if (wdt_left) *wdt_left=left;
+	return mask;
 }
