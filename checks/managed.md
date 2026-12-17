@@ -21,3 +21,9 @@ M1 禁用整个以太网控制器。M2 临时设备树开启 FE 和 GDM4，保�
 - 基于 T5 已核验内核 Image 和 7c3da86a 根文件系统重新构建 A/B。使用独立实验签名和回执密钥。运行 t5-check、receipt-test、ubi-test、boot-test、serial-test、config-test。对最终镜像执行签名、文件系统变化、模拟 UBI 双向晋升和回滚检查。验证程序接受 NAS 测试签名，挑战的 109 个字节逐个翻转后均被拒绝。
 - managed-test 以已核验的 M1 作为内核和 DT 来源，保留三个配置卷镜像，用新 fit、fit_a 和 fit_b 更新内置清单。构建前需独立核验输入摘要、实际 SSH 公钥和签名。打包使用 managed.cpio.list。私钥仅包含上述服务端及设备备份材料。
 - QEMU 使用隔离虚拟机、回环接口和专门测试密钥，验证模块加载、Dropbear 登录及错误密钥拒绝。测试用 dbclient 的主机校验跳过仅限隔离来宾，工具及测试密钥不进入实际 M2。成品已解包回读。未验证真实 PHY 协商、板上 SSH、维护系统写卷、首次接管、硬件复位、无线实流和持久双槽切换。驱动 probe 之前卡死、procd 仍喂狗而试用程序卡死仍需要外部救援。
+
+## 现场 RAM 验证及网口修正
+
+T5 在实机通过 TFTP 将 M2 装入 0x90000000，使用 console=ttyS0,115200 earlycon rdinit=/init 启动。原 M2 没有运行 OpenWrt 的接口重命名流程，GDM4 实际为 eth1，原启动脚本等待 lan2 超时。手工设置专用 MAC 并启动 eth1 和 Dropbear 后，固定主机密钥登录通过，速率 10000 Mbps。六项载荷摘要及清单与交付一致，根为内存 rootfs，未附加 UBI。四个引导相关分区分别通过只读 MTD 设备计算摘要，均与私有备份一致。尚未迁移卷或验证持久回滚。
+
+修正版按 sysfs 设备树路径 ethernet@4 和 openwrt,netdev-name=lan2 同时匹配，设置并回读专用 MAC，再以实际接口名配置地址及绑定 Dropbear。匹配失败时保留串口。实板只读匹配选中 eth1。QEMU 测试以 lo 替代物理口选择，正确密钥登录及错误密钥拒绝均通过。新版自动配置尚需下一次实板 RAM 启动验证。

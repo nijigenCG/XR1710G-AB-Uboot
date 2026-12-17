@@ -361,7 +361,7 @@ managed:
 # Isolated guest: test-only keys and loopback replace operator identity and LAN2.
 .PHONY: managed-test
 managed-test: managed
-	sed -e 's/lan2/lo/g' -e '2i exec </dev/null >/dev/kmsg 2>\&1' -e 's@^# With CONFIG.*@. /check@' rescue.init > q.init
+	sed -e '/^management_port() {/,/^}/c management_port() { iface=lo; }' -e '2i exec </dev/null >/dev/kmsg 2>\&1' -e 's@^# With CONFIG.*@. /check@' rescue.init > q.init
 	sed -e 's/rescue.init/q.init/' -e 's/ authorized_keys 0600/ good.pub 0600/' managed.list > q.list
 	echo "file /check $(SRC)test_managed.init 0755 0 0" >> q.list
 	for k in good wrong; do echo "file /$$k.key $$k.key 0600 0 0" >> q.list; done
