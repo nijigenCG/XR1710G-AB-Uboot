@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-/* Lab trial runner. Never stages, promotes, clears or writes an environment. */
+/* Trial-only by default. The promotion build can only commit environments. */
+#if defined(XR_PROMOTE) && defined(XR_TRIAL_ONLY)
+#error conflicting trial profiles
+#endif
 #define _GNU_SOURCE
 #include "ab_health.h"
 #include "ab_env.h"
@@ -10,7 +13,17 @@
 #include <unistd.h>
 
 static int deny(const struct image *img) { (void)img; return -1; }
-static int no_overlay_write(char slot) { (void)slot; return -1; }
+#ifdef XR_PROMOTE
+static struct gate g;
+static int overlay_check(char slot)
+{
+	char state[2];
+	return slot!=g.trial.img.slot || media_running(slot,g.trial.img.ticket) ||
+	       readlink("/overlay/.fs_state",state,sizeof(state))!=1 || state[0]!='2';
+}
+#else
+static int overlay_check(char slot) { (void)slot; return -1; }
+#endif
 
 static bool identify(struct image *img,char slot)
 {
@@ -61,8 +74,10 @@ int main(void)
 	if (fd<0 || read(fd,dt,sizeof(dt))!=2 || dt[1]) return 1;
 	close(fd);
 	struct session s={.mounts={dt[0],dt[0],dt[0],true},
-			  .authorize=deny,.overlay_ok=no_overlay_write};
+			  .authorize=deny,.overlay_ok=overlay_check};
+#ifndef XR_PROMOTE
 	struct gate g={.trial={.trial_only=true}};
+#endif
 	struct image *img=&g.trial.img;
 	if (ab_begin(&s) || !identify(img,dt[0]) || media_fit_size(img)) return 1;
 	bool mailbox=!mkdir("/tmp/xr-trial",0700) && !chdir("/tmp/xr-trial");
@@ -81,11 +96,18 @@ int main(void)
 		unlink("challenge");
 		unlink("reply");
 	}
+#ifdef XR_PROMOTE
+	if (rc==CONFIRMED) {
+		fprintf(stderr,"XR health verified, slot %c confirmed in both copies\n",img->slot);
+		ab_end();
+		return 0;
+	}
+#endif
 	if (rc!=ROLLBACK || !ab_consumed(img)) {
 		fprintf(stderr,"XR trial uncertain, no automatic reboot\n");
 		return 1;
 	}
-	fprintf(stderr,"XR lab trial expired, requesting normal reboot\n");
+	fprintf(stderr,"XR trial rollback, requesting normal reboot\n");
 	execl("/sbin/reboot","reboot",(char *)NULL);
 	return 1;
 }

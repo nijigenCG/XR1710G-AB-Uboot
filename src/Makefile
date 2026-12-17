@@ -35,13 +35,23 @@ rescue.fit.lab: base.ok $(SRC)rescue.cpio.list $(SRC)rescue.init
 ifeq ($(T5),1)
 .PHONY: t5-kernel
 t5-kernel: base.ok
+ifeq ($(PROMOTE),1)
+	echo "657623283a309a8c2bd01348e5fb84ffe0038575aa79d89332fa3718b3f984dd  $(T5_IMAGE)" | sha256sum -c -
+	gzip -n -9 -c "$(T5_IMAGE)" > kernel-1
+else
 	grep -Fxq 'CONFIG_WATCHDOG_SYSFS=y' "$(L)/.config"
 	grep -Fxq 'CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y' "$(L)/.config"
 	grep -Fxq 'CONFIG_AIROHA_WATCHDOG=y' "$(L)/.config"
 	grep -aFq 'airoha_wdt.trial_arm' "$(L)/arch/arm64/boot/Image"
 	gzip -n -9 -c "$(L)/arch/arm64/boot/Image" > kernel-1
+endif
 rescue.fit.lab: t5-kernel
-system.pagesync: xr-trial t5-kernel
+ifeq ($(PROMOTE),1)
+RUNNER := xr-promote
+else
+RUNNER := xr-trial
+endif
+system.pagesync: $(RUNNER) t5-kernel
 endif
 
 system.pagesync: base.ok
@@ -53,7 +63,7 @@ ifeq ($(T5),1)
 	test "$$(stat -c %s xr-ab.pub)" = 32
 	$(OPENSSL) pkey -pubin -in xr-health.pub -outform DER | tail -c 32 > health.raw
 	test "$$(stat -c %s health.raw)" = 32 && ! cmp -s xr-ab.pub health.raw
-	install -m 755 xr-trial labroot/usr/sbin/xr-trial
+	install -m 755 $(RUNNER) labroot/usr/sbin/xr-trial
 	install -m 755 "$(SRC)trial.init" labroot/etc/init.d/xr-trial
 	ln -s ../init.d/xr-trial labroot/etc/rc.d/S97xr-trial
 	install -m 644 xr-ab.pub xr-health.pub labroot/etc/
@@ -220,9 +230,11 @@ pair-lab: admit-test
 	cd lab-pair && ../ab-test/check-admit test.pem
 	tar --sort=name --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 -cf ab-t3.tar.lab -C lab-pair fit_a fit_a.sig fit_b fit_b.sig
 
-# No writable UBI transport in the trial-only executable.
-xr-trial: $(addprefix $(SRC),ab_trial.c ab_health.c ab_ubi.c ab_live.c ab_store.c ab_env.c transaction.c ab_admit.c ab_config.c)
-	$(TARGET_CC) -static -s -std=gnu11 -Os -Wall -Wextra -Werror -DXR_TRIAL_ONLY -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_live.c ab_health.c ab_ubi.c ab_trial.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o $@
+# Explicit profile and separate output to prevent accidental object reuse.
+xr-promote: PROFILE=-DXR_PROMOTE
+xr-trial: PROFILE=-DXR_TRIAL_ONLY
+xr-trial xr-promote: $(addprefix $(SRC),ab_trial.c ab_health.c ab_ubi.c ab_live.c ab_store.c ab_env.c transaction.c ab_admit.c ab_config.c)
+	$(TARGET_CC) -static -s -std=gnu11 -Os -Wall -Wextra -Werror $(PROFILE) -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" -I"$(DTC_LIB)" $(ADMIT) $(addprefix $(SRC),transaction.c ab_env.c ab_store.c ab_live.c ab_health.c ab_ubi.c ab_trial.c) -L"$(TARGET)/usr/lib" -lubi-utils -lcrypto -lz -pthread -o $@
 
 # Lab-only signing, including the actual T5 FITs, never the T1 fixtures.
 .PHONY: t5-check
@@ -308,3 +320,61 @@ maintenance:
 	gzip -dc part-0 > Image
 	(sleep 12; echo "pmemsave 0x40000000 0x10000000 m1.dump"; echo quit) | timeout 32 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 256M -nodefaults -nographic -nic none -monitor stdio -kernel Image -initrd part-1 -append "console=ttyS0,115200 earlycon rdinit=/init" > m1.log 2>&1
 	LC_ALL=C strings m1.dump | grep -Fx XR-M1-VERIFIED
+
+# Reuse only the pinned M1 assets. Caller provides a fresh host key and
+# a dedicated operator public key. There is no client private key in M2.
+.PHONY: managed
+managed:
+	test ! -e m2.fit.lab
+	echo '6315898e4d1cbf7a00b0c451fc059f4d788b0f9e6524ac3e981bd19bd6e0073e  $(M1)' | sha256sum -c -
+	dumpimage -T flat_dt -p 0 -o kernel-1 "$(M1)"
+	dumpimage -T flat_dt -p 2 -o m2.dtb "$(M1)"
+	fe=/soc/ethernet@1fb50000; mac=$$fe/ethernet@4; \
+	  test "$$(fdtget m2.dtb $$mac openwrt,netdev-name)" = lan2; \
+	  test "$$(fdtget -tx m2.dtb $$mac phy-handle)" = "$$(fdtget -tx m2.dtb /soc/switch@1fb58000/mdio/ethernet-phy@5 phandle)"; \
+	  test "$$(fdtget m2.dtb $$fe/ethernet@2 status)" = disabled; \
+	  fdtput -t s m2.dtb $$fe status okay; fdtput -t s m2.dtb $$mac status okay; \
+	  fdtput -d m2.dtb $$mac nvmem-cells nvmem-cell-names; \
+	  fdtput -t bx m2.dtb $$mac local-mac-address 02 58 28 ab 17 10
+	echo 'root:x:0:0:root:/root:/bin/sh' > passwd
+	echo 'root:x:0:' > group
+	echo /bin/sh > shells
+	test "$$(wc -l < authorized_keys)" = 1 && grep -q '^ssh-ed25519 ' authorized_keys
+	ssh-keygen -lf authorized_keys
+	test -s host.key
+	cp "$(SRC)maintenance.init" rescue.init
+	sed '/^dir \/www /,$$d' "$(SRC)rescue.cpio.list" > managed.list
+	cat "$(SRC)managed.cpio.list" >> managed.list
+	echo 'dir /payload 0700 0 0' >> managed.list
+	cd payload && sha256sum -c SHA256SUMS
+	for file in payload/{fit,fit_a,fit_b,compact.ubifs,data_a.ubifs,data_b.ubifs,SHA256SUMS}; do echo "file /$$file $$file 0600 0 0"; done >> managed.list
+	for app in mknod umount dd head sed tar; do echo "slink /bin/$$app busybox 0777 0 0"; done >> managed.list
+	for app in ubiattach ubidetach ubinfo ubimkvol ubirmvol ubirename ubiupdatevol; do echo "file /bin/$$app root/usr/sbin/$$app 0700 0 0"; done >> managed.list
+	"$(L)/usr/gen_init_cpio" -t $(SOURCE_DATE_EPOCH) -o m2.cpio managed.list
+	$(ITS) -D XR1710G-M2-PRIVATE -i m2.cpio -d m2.dtb -o m2.its
+	sed -i '/type = "ramdisk";/a\			compression = "none";' m2.its
+	mkimage -f m2.its m2.fit.lab
+	test "$$(stat -c %s m2.fit.lab)" -lt 67108864
+	for i in 0 1 2; do dumpimage -T flat_dt -p $$i -o part-$$i m2.fit.lab; done
+	cmp part-0 kernel-1 && cmp part-1 m2.cpio && cmp part-2 m2.dtb
+
+# Isolated guest: test-only keys and loopback replace operator identity and LAN2.
+.PHONY: managed-test
+managed-test: managed
+	sed -e 's/lan2/lo/g' -e '2i exec </dev/null >/dev/kmsg 2>\&1' -e 's@^# With CONFIG.*@. /check@' rescue.init > q.init
+	sed -e 's/rescue.init/q.init/' -e 's/ authorized_keys 0600/ good.pub 0600/' managed.list > q.list
+	echo "file /check $(SRC)test_managed.init 0755 0 0" >> q.list
+	for k in good wrong; do echo "file /$$k.key $$k.key 0600 0 0" >> q.list; done
+	echo 'slink /bin/dbclient dropbear 0777 0 0' >> q.list
+	"$(L)/usr/gen_init_cpio" -o q.cpio q.list
+	gzip -dc part-0 > Image
+	(sleep 11; echo 'pmemsave 0x40000000 0x10000000 q.dump'; echo quit) | timeout 30 /usr/bin/qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a53 -m 256M -nodefaults -nographic -nic none -monitor stdio -kernel Image -initrd q.cpio -append 'console=ttyS0,115200 earlycon rdinit=/init' > q.log 2>&1
+	LC_ALL=C strings q.dump | grep -E '^XR-|^test-|No auth methods could be used' > guest.log
+	for marker in XR-PHY-LOADED XR-LOGIN-42 XR-DENIED-43; do grep -Fx "$$marker" guest.log; done
+	grep -F 'No auth methods could be used' guest.log
+	! grep -E '^test-(bad-key-accepted|login-error)' guest.log
+
+.PHONY: receipt-test
+receipt-test:
+	$(TARGET_CC) -static -std=gnu11 -Os -Wall -Wextra -Werror -ffunction-sections -Wl,--gc-sections -I"$(TARGET)/usr/include" "$(SRC)test_receipt.c" -L"$(TARGET)/usr/lib" -lcrypto -pthread -o check-receipt
+	/usr/bin/python3 -B "$(SRC)test_witness.py"

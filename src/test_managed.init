@@ -1,0 +1,12 @@
+#!/bin/sh
+# Isolated QEMU fixture only, excluded from the deliverable.
+exec >/dev/kmsg 2>&1
+ip link set lo up
+ip addr add 127.0.0.1/8 dev lo
+dbclient -y -y -i /good.key -p 2222 root@192.168.255.1 'echo XR-LOGIN-$((20+22))' </dev/null || echo test-login-error
+if dbclient -y -y -i /wrong.key -p 2222 root@192.168.255.1 true </dev/null; then
+    echo test-bad-key-accepted
+else
+    echo XR-DENIED-$((21+22))
+fi
+while :; do sleep 60; done

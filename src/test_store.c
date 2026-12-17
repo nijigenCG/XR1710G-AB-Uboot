@@ -211,7 +211,7 @@ static void exercise(char stable, const char *file)
 	struct image bound;
 	assert(!identify(&bound,stable) && !identify(&bound,'r'));
 	assert(identify(&bound,slot) && !strcmp(bound.ticket,img.ticket) &&
-	       !memcmp(bound.sha,img.sha,32) && deny(&bound) && no_overlay_write(slot));
+	       !memcmp(bound.sha,img.sha,32) && deny(&bound) && overlay_check(slot));
 	env[0].crc[0]^=1;
 	assert(!identify(&bound,slot));
 	env[0].crc[0]^=1;

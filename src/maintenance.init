@@ -3,13 +3,39 @@
 export PATH=/bin
 mount -t proc proc /proc || exit 1
 mount -t sysfs sysfs /sys || exit 1
-echo 'XR1710G M1 | RAM maintenance'
+if [ -x /bin/dropbear ]; then
+    echo 'XR1710G M2 | RAM maintenance'
+else
+    echo 'XR1710G M1 | RAM maintenance'
+fi
 cd /payload || exit 1
 if sha256sum -c SHA256SUMS; then
     printf '<5>XR-M1-%s\n' VERIFIED >/dev/kmsg
 else
     echo 'STOP: payload mismatch'
     while :; do sleep 60; done
+fi
+start_management() {
+    [ ! -e /sys/class/ubi/ubi0 ] || return 1
+    mount -t devpts devpts /dev/pts || return 1
+    insmod /lib/modules/6.18.60/hwmon.ko || return 1
+    insmod /lib/modules/6.18.60/realtek.ko || return 1
+    printf '<5>XR-PHY-%s\n' LOADED >/dev/kmsg
+    n=0
+    while [ ! -e /sys/class/net/lan2 ] && [ "$n" -lt 15 ]; do
+        sleep 1
+        n=$((n+1))
+    done
+    ip link set lan2 up && ip addr add 192.168.255.1/24 dev lan2 || return 1
+    dropbear -F -E -s -j -k -T 3 -I 600 -P /tmp/m2.pid -D /etc/dropbear \
+        -r /etc/dropbear/host.key -l lan2 -p 192.168.255.1:2222 </dev/null >/dev/kmsg 2>&1 &
+    server=$!
+    sleep 1
+    kill -0 "$server" || return 1
+    echo "M2 SSH lan2 192.168.255.1:2222 key-only"
+}
+if [ -x /bin/dropbear ]; then
+    start_management || echo 'M2 management unavailable, use serial'
 fi
 # With CONFIG_DEVTMPFS=n, only make control and UBI nodes on the RAM root.
 # Re-entering the shell refreshes these nodes after manual inventory changes.

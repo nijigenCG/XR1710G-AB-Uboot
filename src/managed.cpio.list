@@ -1,0 +1,25 @@
+dir /root 0700 0 0
+dir /etc 0755 0 0
+dir /etc/dropbear 0700 0 0
+dir /dev/pts 0755 0 0
+dir /lib/modules 0755 0 0
+dir /lib/modules/6.18.60 0755 0 0
+dir /lib/firmware 0755 0 0
+nod /dev/urandom 0444 0 0 c 1 9
+nod /dev/random 0444 0 0 c 1 8
+nod /dev/ptmx 0666 0 0 c 5 2
+nod /dev/zero 0666 0 0 c 1 5
+file /etc/passwd passwd 0644 0 0
+file /etc/group group 0644 0 0
+file /etc/shells shells 0644 0 0
+file /etc/dropbear/authorized_keys authorized_keys 0600 0 0
+file /etc/dropbear/host.key host.key 0600 0 0
+file /bin/dropbear root/usr/sbin/dropbear 0755 0 0
+file /bin/insmod root/sbin/kmodloader 0755 0 0
+file /lib/libubox.so.20261103 root/lib/libubox.so.20261103 0755 0 0
+file /lib/modules/6.18.60/hwmon.ko root/lib/modules/6.18.60/hwmon.ko 0644 0 0
+file /lib/modules/6.18.60/realtek.ko root/lib/modules/6.18.60/realtek.ko 0644 0 0
+file /lib/firmware/rtl8261n.bin root/lib/firmware/rtl8261n.bin 0644 0 0
+slink /bin/mv busybox 0777 0 0
+slink /bin/cp busybox 0777 0 0
+slink /bin/rm busybox 0777 0 0

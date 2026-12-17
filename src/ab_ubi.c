@@ -135,6 +135,9 @@ int media_write(enum volume id, const void *buf, size_t bytes)
 	(void)id; (void)buf; (void)bytes;
 	return -1;
 #else
+#ifdef XR_PROMOTE
+	if ((id!=PRIMARY && id!=SECONDARY) || bytes!=ENV_BYTES) return -1;
+#endif
 	int fd=volume_fd(id,bytes,true);
 	if (fd<0) return -1;
 	/* UBI_IOCVOLUP requires exclusive access. Never fall back to raw writes. */

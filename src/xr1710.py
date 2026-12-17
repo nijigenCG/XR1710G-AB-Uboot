@@ -30,7 +30,7 @@ def classify(data):
             stages.append("secondary-prompt")
         elif line.startswith((b"XR1710G R0 | RAM diagnostics", b"XR1710G R1 | RAM diagnostics")):
             stages.append("ram-diagnostic")
-        elif line == b"XR1710G M1 | RAM maintenance":
+        elif line in (b"XR1710G M1 | RAM maintenance", b"XR1710G M2 | RAM maintenance"):
             stages.append("ram-maintenance")
         elif b"Machine model: Gemtek XR1710G" in line:
             stages.append("linux-board")
