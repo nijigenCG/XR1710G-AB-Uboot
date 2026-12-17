@@ -68,6 +68,7 @@ int ab_check_fit(const unsigned char *src, size_t len, char slot)
 	snprintf(args,sizeof(args),"console=ttyS0,115200 earlycon ubi.block=0,fit_%c root=/dev/fit0 rootwait fstools_overlay_name=data_%c",slot,slot);
 	if (chosen<0 || vol<0 || !cell(dt,chosen,"rootdisk") ||
 	    cell(dt,chosen,"rootdisk")!=fdt_get_phandle(dt,vol) ||
+	    cell(dt,vol,"volid")!=(slot=='a'?6u:8u) ||
 	    !prop(dt,vol,"volname",slot=='a'?"fit_a":"fit_b") ||
 	    !prop(dt,chosen,"xr-slot",slot=='a'?"a":"b") ||
 	    !prop(dt,chosen,"bootargs",args) ||

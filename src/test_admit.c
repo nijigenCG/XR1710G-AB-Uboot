@@ -65,10 +65,18 @@ static void exercise(const char *file,char slot)
 	/* Recompute the inner hash after changing the DT slot, so the
 	 * independent mount binding check, not a stale payload hash, fails. */
 	void *dt=buf+fdt32_to_cpu(saved);
+	int vol=fdt_path_offset(dt,"/soc/spi@1fa10000/nand@0/partitions/partition@700000/volumes/ubi-volume-fit");
+	fdt32_t *id=fdt_getprop_w(dt,vol,"volid",NULL);
+	assert(id && fdt32_to_cpu(*id)==(slot=='a'?6:8));
+	void *hash=fdt_getprop_w(buf,fdt_subnode_offset(buf,node,"hash-2"),"value",NULL);
+	fdt32_t orig=*id;
+	*id=cpu_to_fdt32(0);
+	assert(hash && EVP_Digest(dt,fdt_totalsize(dt),hash,NULL,EVP_sha256(),NULL)==1);
+	assert(ab_check_fit(buf,n,slot));
+	*id=orig;
 	char *tag=fdt_getprop_w(dt,fdt_path_offset(dt,"/chosen"),"xr-slot",NULL);
 	assert(tag);
 	*tag=slot=='a'?'b':'a';
-	void *hash=fdt_getprop_w(buf,fdt_subnode_offset(buf,node,"hash-2"),"value",NULL);
 	assert(hash && EVP_Digest(dt,fdt_totalsize(dt),hash,NULL,EVP_sha256(),NULL)==1);
 	assert(ab_check_fit(buf,n,slot));
 	free(buf);

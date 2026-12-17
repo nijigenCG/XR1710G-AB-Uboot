@@ -27,3 +27,9 @@ M1 禁用整个以太网控制器。M2 临时设备树开启 FE 和 GDM4，保�
 T5 在实机通过 TFTP 将 M2 装入 0x90000000，使用 console=ttyS0,115200 earlycon rdinit=/init 启动。原 M2 没有运行 OpenWrt 的接口重命名流程，GDM4 实际为 eth1，原启动脚本等待 lan2 超时。手工设置专用 MAC 并启动 eth1 和 Dropbear 后，固定主机密钥登录通过，速率 10000 Mbps。六项载荷摘要及清单与交付一致，根为内存 rootfs，未附加 UBI。四个引导相关分区分别通过只读 MTD 设备计算摘要，均与私有备份一致。尚未迁移卷或验证持久回滚。
 
 修正版按 sysfs 设备树路径 ethernet@4 和 openwrt,netdev-name=lan2 同时匹配，设置并回读专用 MAC，再以实际接口名配置地址及绑定 Dropbear。匹配失败时保留串口。实板只读匹配选中 eth1。QEMU 测试以 lo 替代物理口选择，正确密钥登录及错误密钥拒绝均通过。新版自动配置尚需下一次实板 RAM 启动验证。
+
+## 首次 A 槽实机试启动与卷号约束
+
+旧版 A 的内核和设备树验证通过，但内核同时创建 ubiblock0_0 和 ubiblock0_6，最终将原 fit 的 ubiblock0_0 映射为 /dev/fit0。可写层挂载 data_a。串口最后显示 procd ubus，尚不能断言停机仅由根盘错配引起。重新启动默认 fit 后已核对原配置及三频。旧版 A/B 和内置旧版槽镜像的 M2 不可用于下一次部署。
+
+本机 Linux 6.18.60 的 drivers/mtd/ubi/vmt.c 中 find_volume_fwnode 按实际卷名长度比较，fit 会匹配 fit_a 和 fit_b。drivers/mtd/ubi/block.c 自动为 fit 创建块设备。用内核原生 volid 属性限定 A=6、B=8，同时保留 volname。仅适用于这个固定布局，部署前必须核对实际卷号。检查构建产物和升级准入时同时验证两项。重新生成了测试夹具，旧夹具不适用。测试覆盖将 volid 改回 0 后重新计算散列仍被拒绝。修正版尚未实机验收，必须核对 /dev/fit0 来自预期的 ubiblock0_6 或 ubiblock0_8，并检查独立可写层及服务。

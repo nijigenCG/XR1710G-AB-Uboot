@@ -85,7 +85,10 @@ A.fit.lab B.fit.lab: %.fit.lab: base.ok system.pagesync
 	slot=$$(echo $* | tr AB ab); \
 	fdtput -t s $*.dtb /chosen xr-slot $$slot; \
 	fdtput -t s $*.dtb /chosen bootargs "console=ttyS0,115200 earlycon ubi.block=0,fit_$$slot root=/dev/fit0 rootwait fstools_overlay_name=data_$$slot"; \
-	fdtput -t s $*.dtb /soc/spi@1fa10000/nand@0/partitions/partition@700000/volumes/ubi-volume-fit volname fit_$$slot
+	vol=/soc/spi@1fa10000/nand@0/partitions/partition@700000/volumes/ubi-volume-fit; \
+	id=6; if test "$$slot" = b; then id=8; fi; \
+	fdtput -t s $*.dtb "$$vol" volname fit_$$slot; \
+	fdtput -t u $*.dtb "$$vol" volid "$$id"
 	$(ITS) -D XR1710G-LAB-$* -r system -d $*.dtb -o $*.its
 	mkimage -E -B 0x1000 -p 0x1000 -f $*.its $@
 	test "$$(stat -c %s $@)" -le 67108864

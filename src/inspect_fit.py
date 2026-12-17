@@ -61,6 +61,8 @@ for slot in "ab":
     inspect(slot.upper()+".fit.lab", [kernel, ("fdt", "fdt-1", dt),
                                       ("loadables", "rootfs-1", "system.pagesync")])
     node = "/soc/spi@1fa10000/nand@0/partitions/partition@700000/volumes/ubi-volume-fit"
+    # Linux 6.18 compares only vol->name_len bytes, so "fit" also matches "fit_a".
+    assert get(dt, node, "volid", "u") == {"a": "6", "b": "8"}[slot]
     assert get(dt, node, "volname") == "fit_" + slot
     assert get(dt, node, "phandle", "x") == get(dt, "/chosen", "rootdisk", "x")
     assert get(dt, "/chosen", "xr-slot") == slot
